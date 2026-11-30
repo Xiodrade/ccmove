@@ -84,7 +84,15 @@ async function main(ui) {
 }
 
 const ui = makeUI(process.argv.includes('--events'));
-process.on('SIGINT', () => { ui.interrupted(); process.exit(130); });
+const stop = () => { ui.interrupted(); process.exit(130); };
+process.on('SIGINT', stop);
+// The GUI asks a command to stop by writing "cancel" to its stdin. unref() keeps the listener
+// from holding the process open once the command is done.
+if (ui.events && !process.stdin.isTTY) {
+  process.stdin.on('data', (d) => { if (String(d).includes('cancel')) stop(); });
+  process.stdin.on('error', () => {});
+  if (process.stdin.unref) process.stdin.unref();
+}
 main(ui).catch((e) => {
   const known = e instanceof CcmoveError || e.code;
   ui.event({ t: 'error', message: e.message });

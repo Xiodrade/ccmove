@@ -156,3 +156,40 @@ test('a typo in an option is an error, not a silent swallow of the next argument
   assert.notEqual(r.code, 0);
   assert.match(r.events.error.message, /unknown option --dryrun/);
 });
+
+test('names that fold case differently (Greek final sigma) are rewritten, never turned into "undefined"', () => {
+  const t = textMapper([['C:\\Users\\Σοφος', 'C:\\Users\\x']]);
+  const out = t('"C:\\\\Users\\\\Σοφοσ\\\\a" "C:\\\\Users\\\\Σοφος\\\\b"');
+  assert.ok(!out.includes('undefined'));
+  assert.ok(out.includes('C:\\\\Users\\\\x\\\\b'));
+});
+
+test('mapping an empty folder from the old PC creates it at the new place', () => {
+  const loc = { home: 'C:\\Users\\t', claude: 'C:\\Users\\t\\.claude', appdata: 'C:\\Users\\t\\AppData\\Roaming' };
+  const maps = [['C:\\Dev\\A\\newproj', 'E:\\newproj']];
+  const d = destination({ a: 'project', b: 'C:\\Dev\\A', p: 'newproj' }, loc, {}, maps, { folder: true });
+  assert.equal(d.dest, 'E:\\newproj');
+  assert.throws(() => destination({ a: 'project', b: 'C:\\Dev\\A', p: 'newproj' }, loc, {}, maps), /unsafe path/, "a file can never take the folder's own place");
+});
+
+test('per-file rules: login, history, which files keep the newer copy, which are rewritten', () => {
+  const { policyFor } = require('../lib/unpack');
+  const map = { mapText: (s) => s, force: false };
+  assert.equal(policyFor({ a: 'claude' }, ['.credentials.json'], map).isCreds, true);
+  assert.equal(policyFor({ a: 'claude' }, ['history.jsonl'], map).isHistory, true);
+  assert.equal(policyFor({ a: 'claude' }, ['settings.json'], map).newerWins, false);
+  assert.equal(policyFor({ a: 'claude' }, ['projects', 'C--x', 's.jsonl'], map).newerWins, true);
+  assert.equal(policyFor({ a: 'project' }, ['a.json'], map).rewrite, false, 'project files are never rewritten');
+  assert.equal(policyFor({ a: 'claude' }, ['settings.json'], { mapText: null }).rewrite, false, 'nothing to rewrite without a map');
+});
+
+test('a running command stops cleanly when the GUI asks it to cancel', async () => {
+  const base = tempDir('cancel');
+  const f = path.join(base, 'b.ccm');
+  fs.writeFileSync(f, 'not really a bundle, but send only serves bytes');
+  const child = runAsync(['send', f, '--port', String(40000 + Math.floor(Math.random() * 20000))]);
+  child.stdin.on('error', () => {});
+  await nextEvent(child, 'listening');
+  child.stdin.end('cancel\n');
+  assert.equal(await new Promise((r) => child.on('close', r)), 130);
+});

@@ -78,7 +78,11 @@ claude                               # then /login
 
 ## Development
 
-`npm test` runs the end-to-end tests (`node --test`) against a fake home folder in your temp directory. They never touch your real Claude data. The code lives in `lib/`: `pack.js`, `unpack.js`, `lan.js` and `scan.js` are the commands, and `frames.js` and `bundle.js` define the encrypted file format.
+`npm test` runs the end-to-end tests (`node --test`) against a fake home folder in your temp directory. They never touch your real Claude data. The code lives in `lib/`:
+
+- Commands: `pack.js`, `unpack.js` (restore and verify), `lan.js` (send and receive), `scan.js` (dry run, inventory and the GUI's scan).
+- The bundle: `frames.js` (encryption and compression) and `bundle.js` (the records inside).
+- Shared: `discover.js` (where things live on a PC), `walk.js` (which files to pack), `remap.js` (moving folders), `ui.js` (sentences for people, events for the GUI), `util.js`.
 
 ## Note
 

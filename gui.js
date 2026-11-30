@@ -58,12 +58,13 @@ module.exports = function gui(args) {
     const env = { ...process.env };
     delete env.CCMOVE_PASSPHRASE;
     if (passphrase) env.CCMOVE_PASSPHRASE = passphrase; // only in the child's environment, never on its command line
-    const child = spawn(process.execPath, [CLI, ...argv, ...passOn, '--events'], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    // stdin stays open so Cancel can ask the command to stop and clean up (see ccmove.js).
+    const child = spawn(process.execPath, [CLI, ...argv, ...passOn, '--events'], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const j = {
-      id: crypto.randomBytes(4).toString('hex'), kind, running: true, code: null, error: null,
+      id: crypto.randomBytes(4).toString('hex'), kind, running: true, code: null, error: null, cancelled: false,
       events: {}, peers: [], lines: [], started: Date.now(), info: info || {}, child,
+      closed: new Promise((resolve) => child.on('close', resolve)),
     };
-    j.closed = new Promise((resolve) => child.on('close', resolve));
     lineSplitter(child.stdout, (line) => {
       let ev;
       try { ev = JSON.parse(line); } catch { return; }
@@ -85,13 +86,19 @@ module.exports = function gui(args) {
     return j;
   }
 
-  // Ends the running command (and anything it started) by PID, then waits for it to exit.
+  // Asks the running command to stop (it removes its half-written files and exits), and ends it
+  // and anything it started by PID if it hasn't gone after a few seconds.
   async function stopJob() {
     if (!job || !job.running || !job.child) return;
-    job.cancelled = true;
-    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(job.child.pid), '/T', '/F'], { windowsHide: true });
-    else job.child.kill();
-    await Promise.race([job.closed, new Promise((r) => setTimeout(r, 8000))]);
+    const j = job;
+    j.cancelled = true;
+    j.child.stdin.end('cancel\n');
+    const wait = (ms) => Promise.race([j.closed, new Promise((r) => setTimeout(r, ms))]);
+    await wait(4000);
+    if (!j.running) return;
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(j.child.pid), '/T', '/F'], { windowsHide: true });
+    else j.child.kill();
+    await wait(8000);
   }
 
   const needPath = (p, what) => {
