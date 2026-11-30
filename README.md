@@ -2,7 +2,7 @@
 
 Moves your Claude Code setup to another Windows PC: sessions and memory, settings, skills, plugins, the project folders those sessions point at, and the secrets that live next to them (.env files, ~/.ssh, .NET user-secrets, user environment variables, MCP server config). Everything goes into one bundle encrypted with your passphrase (AES-256-GCM, scrypt).
 
-Requires Node 22.15 or newer on both PCs (for fast zstd compression; Node 24 LTS is a good pick). There are no dependencies: copy this folder over, or put it on the USB stick next to the bundle.
+Windows only for now. Requires Node 22.15 or newer on both PCs (for fast zstd compression; Node 24 LTS is a good pick). There are no dependencies: copy this folder over, or put it on the USB stick next to the bundle.
 
 ## Getting it onto the other PC
 
@@ -58,3 +58,7 @@ claude                               # then /login
 - Your Claude login. Use `/login` instead; `--include-credentials` exists but can sign out one of the PCs.
 - Machine-only Claude state: daemon, session-env, shell snapshots, telemetry.
 - Windows Credential Manager, DPAPI and keyring logins: git credential manager, gh, az, Docker. Sign in again for these.
+
+## Note
+
+ccmove is an independent tool. It isn't made by, endorsed by, or affiliated with Anthropic. It reads and writes the files Claude Code keeps on disk, and those can change between Claude Code versions.
