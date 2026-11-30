@@ -62,3 +62,7 @@ claude                               # then /login
 ## Note
 
 ccmove is an independent tool. It isn't made by, endorsed by, or affiliated with Anthropic. It reads and writes the files Claude Code keeps on disk, and those can change between Claude Code versions.
+
+## License
+
+MIT. See LICENSE.
