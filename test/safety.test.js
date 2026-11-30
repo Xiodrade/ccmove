@@ -7,10 +7,11 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { pipeline } = require('stream');
-const { run, write, tempDir, PASS } = require('./helpers');
-const { newHeader, deriveKey, Encryptor } = require('../lib/frames');
+const { run, runAsync, nextEvent, write, tempDir, PASS } = require('./helpers');
+const { VERSION, newHeader, deriveKey, Encryptor } = require('../lib/frames');
 const { record, fileRecord } = require('../lib/bundle');
-const { mapPath, textMapper, movedSessionFolder } = require('../lib/unpack');
+const { mapPath, textMapper, movedSessionFolder, destination } = require('../lib/remap');
+const { decide } = require('../lib/unpack');
 
 // Writes a bundle from raw records, the way a hostile or buggy packer could.
 async function craft(file, records, hdr = newHeader()) {
@@ -20,41 +21,40 @@ async function craft(file, records, hdr = newHeader()) {
   enc.end(record('E', {}));
   await done;
 }
-const manifest = (home, extra = {}) => record('M', { v: 2, created: 'now', host: 'test', user: 't', home, claude: path.join(home, '.claude'), appdata: home, roots: [], ...extra });
+const manifest = (home, extra = {}) => record('M', { v: VERSION, created: 'now', host: 'test', user: 't', home, claude: path.join(home, '.claude'), appdata: home, roots: [], ...extra });
+const file = (meta, text) => fileRecord({ m: Date.now(), s: Buffer.byteLength(text), ...meta }, Buffer.from(text), 1 << 20);
 
 test('a path with backslashes cannot climb out of its folder', async () => {
   const base = tempDir('traversal');
   const home = path.join(base, 'home');
   const bundle = path.join(base, 'evil.ccm');
-  await craft(bundle, [manifest(home), fileRecord({ a: 'claude', p: 'projects/a\\..\\..\\..\\evil.txt', m: Date.now(), s: 4 }, Buffer.from('evil'), 1 << 20)]);
+  await craft(bundle, [manifest(home), file({ a: 'claude', p: 'projects/a\\..\\..\\..\\evil.txt' }, 'evil')]);
   const r = run(['unpack', bundle, '--home', home, '--appdata', home]);
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /unsafe path/);
+  assert.match(r.events.error.message, /unsafe path/);
   assert.ok(!fs.existsSync(path.join(base, 'evil.txt')));
 });
 
 test('a bundle cannot ask for key settings that take hours', async () => {
   const base = tempDir('scrypt');
   const bundle = path.join(base, 'slow.ccm');
-  const hdr = { ...newHeader() };
-  await craft(bundle, [manifest(base)], hdr);
-  // Rewrite the header with bigger settings (frame 0 would also fail, but key derivation runs first).
+  await craft(bundle, [manifest(base)]);
   const data = fs.readFileSync(bundle);
   const hl = data.readUInt32BE(8);
-  const h = JSON.parse(data.subarray(12, 12 + hl).toString());
-  const bad = Buffer.from(JSON.stringify({ ...h, p: 2000 }));
+  const bad = Buffer.from(JSON.stringify({ ...JSON.parse(data.subarray(12, 12 + hl).toString()), p: 2000 }));
   const len = Buffer.alloc(4); len.writeUInt32BE(bad.length);
   fs.writeFileSync(bundle, Buffer.concat([data.subarray(0, 8), len, bad, data.subarray(12 + hl)]));
   const t0 = Date.now();
-  const r = run(['verify', bundle]);
-  assert.match(r.err, /key settings/);
+  assert.match(run(['verify', bundle]).events.error.message, /key settings/);
   assert.ok(Date.now() - t0 < 5000);
 });
 
-test('a drive-root map moves the whole drive', () => {
+test('a drive-root map moves the whole drive and leaves URLs alone', () => {
   const maps = [['C:\\', 'D:\\']];
   assert.equal(mapPath('C:\\Dev\\app', maps), 'D:\\Dev\\app');
-  assert.equal(textMapper(maps)('{"cwd":"C:\\\\Dev\\\\app"}'), '{"cwd":"D:\\\\Dev\\\\app"}');
+  const t = textMapper(maps);
+  assert.equal(t('{"cwd":"C:\\\\Dev\\\\app"}'), '{"cwd":"D:\\\\Dev\\\\app"}');
+  assert.equal(t('grpc://h jdbc:/x vnc://y'), 'grpc://h jdbc:/x vnc://y');
   assert.equal(movedSessionFolder('C--Dev-app', { encPath: { 'C--Dev-app': 'C:\\Dev\\app' } }, maps), 'D--Dev-app');
 });
 
@@ -62,8 +62,7 @@ test('mapping C:\\Dev leaves neighbors like C:\\Dev2 and C:\\Dev-old alone', () 
   const maps = [['C:\\Dev', 'D:\\Dev']];
   assert.equal(mapPath('C:\\Dev2\\x', maps), 'C:\\Dev2\\x');
   const t = textMapper(maps);
-  assert.equal(t('{"cwd":"C:\\\\Dev2"}'), '{"cwd":"C:\\\\Dev2"}');
-  assert.equal(t('"C:\\\\Dev-old\\\\a" "C:\\\\Dev_backup" "C:\\\\Dev.bak"'), '"C:\\\\Dev-old\\\\a" "C:\\\\Dev_backup" "C:\\\\Dev.bak"');
+  assert.equal(t('"C:\\\\Dev2" "C:\\\\Dev-old\\\\a" "C:\\\\Dev_backup" "C:\\\\Dev.bak"'), '"C:\\\\Dev2" "C:\\\\Dev-old\\\\a" "C:\\\\Dev_backup" "C:\\\\Dev.bak"');
   assert.equal(t('{"cwd":"C:\\\\Dev"} C:/Dev/app'), '{"cwd":"D:\\\\Dev"} D:/Dev/app');
   const m = { encPath: { 'C--Dev2': 'C:\\Dev2', 'C--Dev-old': 'C:\\Dev-old', 'C--Dev-app': 'C:\\Dev\\app' } };
   assert.equal(movedSessionFolder('C--Dev2', m, maps), 'C--Dev2');
@@ -74,16 +73,46 @@ test('mapping C:\\Dev leaves neighbors like C:\\Dev2 and C:\\Dev-old alone', () 
   assert.equal(movedSessionFolder('C--Dev', {}, maps), 'D--Dev');
 });
 
+test('overlapping maps rewrite each path once, the same way files are moved', () => {
+  const maps = [['C:\\Users\\old', 'C:\\Users\\new'], ['C:\\', 'D:\\']].sort((a, b) => b[0].length - a[0].length);
+  assert.equal(mapPath('C:\\Users\\old\\proj', maps), 'C:\\Users\\new\\proj');
+  assert.equal(textMapper(maps)('"C:\\\\Users\\\\old\\\\proj" "C:\\\\Dev"'), '"C:\\\\Users\\\\new\\\\proj" "D:\\\\Dev"');
+});
+
+test('a map on a folder inside a packed root moves that folder\'s files too', () => {
+  const maps = [['C:\\Dev\\app1', 'D:\\app1']];
+  const loc = { home: 'C:\\Users\\t', claude: 'C:\\Users\\t\\.claude', appdata: 'C:\\Users\\t\\AppData\\Roaming' };
+  const inside = destination({ a: 'project', b: 'C:\\Dev', p: 'app1/src/x.js' }, loc, {}, maps);
+  assert.equal(inside.dest, 'D:\\app1\\src\\x.js');
+  assert.equal(inside.base, 'D:\\app1');
+  const outside = destination({ a: 'project', b: 'C:\\Dev', p: 'other/y.js' }, loc, {}, maps);
+  assert.equal(outside.dest, 'C:\\Dev\\other\\y.js');
+});
+
+test('restore decisions: login, links, same, newer', () => {
+  const file = (size, mtimeMs) => ({ size, mtimeMs, isFile: () => true, isSymbolicLink: () => false });
+  const meta = { m: 1_000_000 };
+  const opts = { isCreds: false, newerWins: true, force: false };
+  assert.equal(decide(null, meta, 5, opts), 'write');
+  assert.equal(decide({ isFile: () => false, isSymbolicLink: () => false }, meta, 5, opts), 'notFile');
+  assert.equal(decide(file(5, 1), meta, 5, { ...opts, isCreds: true }), 'keepLogin');
+  assert.equal(decide(file(5, 1_000_500), meta, 5, opts), 'same');
+  assert.equal(decide(file(9, 9_000_000), meta, 5, opts), 'keptNewer');
+  assert.equal(decide(file(9, 9_000_000), meta, 5, { ...opts, force: true }), 'write');
+  assert.equal(decide(file(9, 9_000_000), meta, 5, { ...opts, newerWins: false }), 'write');
+  assert.equal(decide(file(5, 1_000_500), meta, NaN, opts), 'write', 'unknown size never counts as the same');
+});
+
 test('a restore onto a missing drive stops before writing anything', async () => {
   const base = tempDir('drive');
   const home = path.join(base, 'home');
   const bundle = path.join(base, 'b.ccm');
   const root = path.join(base, 'proj');
-  await craft(bundle, [manifest(home, { roots: [root] }), fileRecord({ a: 'project', b: root, p: 'x.txt', m: Date.now(), s: 1 }, Buffer.from('x'), 1 << 20)]);
+  await craft(bundle, [manifest(home, { roots: [root] }), file({ a: 'project', b: root, p: 'x.txt' }, 'x')]);
   const free = 'QRSTUVWXYZ'.split('').find((l) => !fs.existsSync(l + ':\\'));
   const r = run(['unpack', bundle, '--home', home, '--appdata', home, '--map', `${root}=${free}:\\proj`, '--dry-run']);
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /doesn't exist on this PC/);
+  assert.match(r.events.error.message, /doesn't exist on this PC/);
 });
 
 test('sessions continued on the new PC are kept; settings are replaced with a backup', async () => {
@@ -92,36 +121,38 @@ test('sessions continued on the new PC are kept; settings are replaced with a ba
   const bundle = path.join(base, 'b.ccm');
   const old = Date.now() - 86400e3;
   await craft(bundle, [manifest(home),
-    fileRecord({ a: 'claude', p: 'projects/C--x/s.jsonl', m: old, s: 3 }, Buffer.from('old'), 1 << 20),
-    fileRecord({ a: 'claude', p: 'settings.json', m: old, s: 3 }, Buffer.from('old'), 1 << 20)]);
+    file({ a: 'claude', p: 'projects/C--x/s.jsonl', m: old }, 'old'),
+    file({ a: 'claude', p: 'settings.json', m: old }, 'old')]);
   write(path.join(home, '.claude', 'projects', 'C--x', 's.jsonl'), 'continued here');
   write(path.join(home, '.claude', 'settings.json'), 'new pc');
   const r = run(['unpack', bundle, '--home', home, '--appdata', home]);
   assert.equal(r.code, 0, r.err);
   assert.equal(fs.readFileSync(path.join(home, '.claude', 'projects', 'C--x', 's.jsonl'), 'utf8'), 'continued here');
   assert.equal(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'), 'old');
-  assert.ok(fs.existsSync(path.join(home, '.ccmove-backup')));
+  assert.equal(r.events.restored.backups, 1);
 });
 
-test('receive only uses the file name the other PC suggests, never its folders', async () => {
+test('receive only uses a plain .ccm name from the other PC, never its folders', async () => {
   const base = tempDir('rx');
-  const server = http.createServer((req, res) => {
-    if (req.url.startsWith('/info')) return res.end(JSON.stringify({ name: '..\\..\\escaped.ccm', size: 4, id: 'abc' }));
-    res.end('data');
-  }).listen(0, '127.0.0.1');
-  await new Promise((r) => server.once('listening', r));
-  try {
-    const { spawn } = require('child_process');
-    const child = spawn(process.execPath, [path.join(__dirname, '..', 'ccmove.js'), 'receive', `127.0.0.1:${server.address().port}`, 'deadbeef'], { cwd: base });
-    await new Promise((r) => child.on('close', r));
-    assert.ok(fs.existsSync(path.join(base, 'escaped.ccm')));
-    assert.ok(!fs.existsSync(path.join(base, '..', '..', 'escaped.ccm')));
-  } finally { server.close(); }
+  for (const [name, expect] of [['..\\..\\escaped.ccm', 'escaped.ccm'], ['ccmove.js', 'claude-move.ccm'], ['..', 'claude-move.ccm']]) {
+    const server = http.createServer((req, res) => {
+      if (req.url.startsWith('/info')) return res.end(JSON.stringify({ name, size: 4, id: 'abc' }));
+      res.end('data');
+    }).listen(0, '127.0.0.1');
+    await new Promise((r) => server.once('listening', r));
+    try {
+      const child = runAsync(['receive', `127.0.0.1:${server.address().port}`, 'deadbeef'], { cwd: base });
+      const got = await nextEvent(child, 'received');
+      await new Promise((r) => child.on('close', r));
+      assert.equal(path.basename(got.out), expect);
+      assert.equal(path.dirname(got.out).toLowerCase(), fs.realpathSync.native(base).toLowerCase());
+      fs.rmSync(got.out);
+    } finally { server.close(); }
+  }
 });
 
 test('a typo in an option is an error, not a silent swallow of the next argument', () => {
   const r = run(['pack', '--dryrun', 'out.ccm']);
   assert.notEqual(r.code, 0);
-  assert.match(r.err, /unknown option --dryrun/);
+  assert.match(r.events.error.message, /unknown option --dryrun/);
 });
-

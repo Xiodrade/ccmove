@@ -62,35 +62,32 @@ other options
   --events           machine-readable progress (one JSON object per line), used by the GUI
 `;
 
-async function main() {
+const COMMANDS = {
+  inventory: () => require('./lib/scan').cmdInventory,
+  pack: () => require('./lib/pack').cmdPack,
+  unpack: () => require('./lib/unpack').cmdUnpack,
+  verify: () => require('./lib/unpack').cmdVerify,
+  send: () => require('./lib/lan').cmdSend,
+  receive: () => require('./lib/lan').cmdReceive,
+  gui: () => require('./gui'),
+};
+
+// The only place that decides the exit code: 0 done, 1 failed, 2 done but some files couldn't be written, 130 interrupted.
+async function main(ui) {
   if (typeof zlib.zstdCompress !== 'function') throw new CcmoveError(`ccmove needs Node 22.15 or newer, and this is ${process.version}. Install the current LTS from nodejs.org`);
   const args = parseArgs(process.argv.slice(2));
-  const ui = makeUI(args.events);
   const cmd = args._[0];
   if (!cmd || args.help) return ui.say(HELP);
-  const commands = {
-    inventory: () => {
-      const { locations, resolveRoots } = require('./lib/discover');
-      const loc = locations(args);
-      const { roots, rejected } = resolveRoots(loc, args);
-      require('./lib/scan').printInventory(loc, roots, rejected, ui);
-    },
-    pack: () => require('./lib/pack').cmdPack(args, ui),
-    unpack: () => require('./lib/unpack').cmdUnpack(args, ui),
-    verify: () => require('./lib/unpack').cmdVerify(args, ui),
-    send: () => require('./lib/lan').cmdSend(args, ui),
-    receive: () => require('./lib/lan').cmdReceive(args, ui),
-    gui: () => require('./gui')(args),
-  };
-  if (!commands[cmd]) throw new CcmoveError(`unknown command ${cmd}\n${HELP}`);
-  await commands[cmd]();
+  if (!COMMANDS[cmd]) throw new CcmoveError(`unknown command ${cmd}\n${HELP}`);
+  const result = await COMMANDS[cmd]()(args, ui);
+  if (result && result.failed) process.exitCode = 2;
 }
 
-// The only place that reports a failure and sets the exit code.
-const eventsMode = process.argv.includes('--events');
-main().catch((e) => {
-  const message = e instanceof CcmoveError || e.code ? e.message : (e.stack || e.message);
-  if (eventsMode) process.stdout.write(JSON.stringify({ t: 'error', message: e.message }) + '\n');
-  process.stderr.write('\nccmove: ' + message + '\n');
-  process.exitCode = 1;
+const ui = makeUI(process.argv.includes('--events'));
+process.on('SIGINT', () => { ui.interrupted(); process.exit(130); });
+main(ui).catch((e) => {
+  const known = e instanceof CcmoveError || e.code;
+  ui.event({ t: 'error', message: e.message });
+  process.stderr.write('\nccmove: ' + (known ? e.message : (e.stack || e.message)) + '\n');
+  process.exitCode = e.exitCode || 1;
 });

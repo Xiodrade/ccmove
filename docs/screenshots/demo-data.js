@@ -7,11 +7,22 @@
   const day = (d) => Date.UTC(2026, 10, d, 15, 0);
   const H = 'C:\\Users\\alex', CODE = H + '\\code', WORK = 'D:\\work';
   const enc = (p) => p.replace(/[^a-zA-Z0-9]/g, '-');
-  const proj = (root, name, size, files) => ({ group: 'project', root, name, size, files, paths: [name ? root + '\\' + name : root + '\\README.md'], mtime: day(20) });
-  const sess = (cwd, id, title, size, d) => ({ group: 'session', enc: enc(cwd), id, kind: 'session', title, size, mtime: day(d), paths: [] });
-  const mem = (cwd, size) => ({ group: 'session', enc: enc(cwd), id: 'memory', kind: 'memory', size, mtime: day(28), paths: [] });
-  const claude = (name, size) => ({ group: 'claude', name, size, paths: [H + '\\.claude\\' + name], mtime: day(28) });
-  const secret = (name, size) => ({ group: 'secret', name, size, paths: [name], mtime: day(1) });
+
+  // Items have the shape lib/scan.js produces (see its Item typedef).
+  // The project items a session's files live in: the top folder under its root, or the root's loose files when it ran in the root itself.
+  const needsOf = (cwd) => {
+    const root = [CODE, WORK].find((r) => cwd === r || cwd.startsWith(r + '\\'));
+    return ['p|' + root + '|' + (cwd === root ? '' : cwd.slice(root.length + 1).split('\\')[0])];
+  };
+  const proj = (root, name, size, files) => ({ key: 'p|' + root + '|' + (name || ''), cat: 'projects', kind: 'project', root, name, size, files,
+    paths: [name ? root + '\\' + name : root + '\\README.md'], mtime: day(20) });
+  const sessItem = (cwd, id, kind, title, size, d) => ({ key: 's|' + enc(cwd) + '|' + id, cat: 'sessions', enc: enc(cwd), id, kind, title, size,
+    mtime: day(d), paths: [H + '\\.claude\\projects\\' + enc(cwd) + '\\' + id], needs: needsOf(cwd) });
+  const sess = (cwd, id, title, size, d) => sessItem(cwd, id, 'session', title, size, d);
+  const mem = (cwd, size) => sessItem(cwd, 'memory', 'memory', null, size, 28);
+  const claude = (name, size) => ({ key: 'c|' + name, cat: 'settings', kind: 'claude', name, size, paths: [H + '\\.claude\\' + name], mtime: day(28) });
+  const secret = (name, size, desktop) => ({ key: 'x|' + name, cat: desktop ? 'settings' : 'secrets', kind: desktop ? 'desktop' : 'secret', name, size, paths: [name], mtime: day(1) });
+
   const items = [
     proj(CODE, 'storefront-api', 1.84 * GB, 2210), proj(CODE, 'mobile-app', 1.21 * GB, 1876), proj(CODE, 'design-system', 642 * MB, 930),
     proj(CODE, 'data-pipeline', 414 * MB, 512), proj(CODE, 'docs-site', 183 * MB, 377), proj(CODE, 'invoice-generator', 96 * MB, 214),
@@ -30,16 +41,16 @@
     sess(WORK + '\\client-portal', 's9', 'Speed up the dashboard queries', 233 * MB, 14),
     claude('file-history', 154 * MB), claude('plugins', 61 * MB), claude('paste-cache', 18 * MB), claude('skills', 3.2 * MB),
     claude('history.jsonl', 1.4 * MB), claude('agents', 96 * KB), claude('settings.json', 3 * KB), claude('CLAUDE.md', 2 * KB),
-    secret(H + '\\AppData\\Roaming\\Claude\\claude-code-sessions', 31 * KB),
+    secret(H + '\\AppData\\Roaming\\Claude\\claude-code-sessions', 31 * KB, true),
     secret(H + '\\.ssh', 4 * KB), secret(H + '\\.gitconfig', 1 * KB), secret(H + '\\AppData\\Roaming\\Microsoft\\UserSecrets', 2 * KB),
   ];
-  for (const i of items) if (i.group === 'session' && !i.paths.length) i.paths = [H + '\\.claude\\projects\\' + i.enc + '\\' + i.id];
-  const encPath = {}; for (const p of [CODE, CODE + '\\storefront-api', CODE + '\\mobile-app', WORK + '\\client-portal']) encPath[enc(p)] = p;
+  const encPath = {};
+  for (const p of [CODE, CODE + '\\storefront-api', CODE + '\\mobile-app', WORK + '\\client-portal']) encPath[enc(p)] = p;
   const scan = {
-    home: H, claude: H + '\\.claude', roots: [CODE, WORK], encPath, items,
+    roots: [CODE, WORK], encPath, items,
     rejected: [{ path: H + '\\OneDrive\\Documents\\notes', why: 'OneDrive (syncs itself; reading would download cloud files)' }],
-    excludedByRoot: { [CODE]: 214, [WORK]: 61 }, env: ['JAVA_HOME', 'ANDROID_HOME'], mcp: ['github', 'postgres'],
-    credentials: true, secrets: Array(7).fill('x'), links: [], errors: [], excluded: 275, files: 18442, total: 0, at: Date.UTC(2026, 10, 30, 17, 5),
+    excludedByRoot: { [CODE]: 214, [WORK]: 61 }, excluded: 275, env: ['JAVA_HOME', 'ANDROID_HOME'], mcp: ['github', 'postgres'],
+    credentials: true, secrets: Array(7).fill('x'), links: [], errors: [], files: 18442, total: 0, at: Date.UTC(2026, 10, 30, 17, 5),
   };
 
   // Freeze the page: no more polling the real ccmove, so injected state stays put.
@@ -47,9 +58,10 @@
   sessionStorage.clear();
   document.getElementById('hostline').textContent = 'Running on DESKTOP-ALEX';
   Object.assign(S.form, { out: 'E:\\claude-move.ccm', sendFile: 'E:\\claude-move.ccm', rxOut: H + '\\Downloads\\claude-move.ccm', unFile: H + '\\Downloads\\claude-move.ccm' });
+  S.defaults = { bundle: S.form.out, home: H, host: 'DESKTOP-ALEX', minPassphrase: 10 };
 
-  // Fake jobs carry the same events the CLI sends with --events (see lib/ui.js).
-  const job = (kind, o) => ({ id: 'demo-' + kind, kind, running: true, code: null, error: null, events: {}, peers: [], lines: [], lineCount: 0, started: Date.now() - 95000, info: {}, ...o });
+  // Fake jobs have the shape gui.js publishes, carrying the events the CLI sends with --events (see lib/ui.js).
+  const job = (kind, o) => ({ id: 'demo-' + kind, kind, running: true, code: null, error: null, cancelled: false, events: {}, peers: [], lines: [], lineCount: 0, started: Date.now() - 95000, info: {}, ...o });
   window.__demo = (scene) => {
     S.dismissed = new Set(); S.job = null; S.msg = {};
     if (scene === 'start') { S.mode = null; S.step = null; }

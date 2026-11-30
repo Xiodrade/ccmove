@@ -50,7 +50,7 @@ module.exports = function gui(args) {
   const defaultBundle = () => freeName(path.join(fs.existsSync(downloads) ? downloads : home, 'claude-move.ccm'));
 
   const publicJob = (j) => j && {
-    id: j.id, kind: j.kind, running: j.running, code: j.code, error: j.error, events: j.events, peers: j.peers.slice(-20),
+    id: j.id, kind: j.kind, running: j.running, code: j.code, error: j.error, cancelled: !!j.cancelled, events: j.events, peers: j.peers.slice(-20),
     lines: j.lines.slice(-400), lineCount: j.lines.length, started: j.started, info: j.info,
   };
 
@@ -78,8 +78,7 @@ module.exports = function gui(args) {
     child.on('error', (e) => { j.error = e.message; });
     child.on('close', (code) => {
       Object.assign(j, { running: false, code, child: null });
-      if (j.cancelled) j.error = 'Cancelled.';
-      else if (code && !j.error) j.error = (j.events.error && j.events.error.message) || `Stopped with exit code ${code}`;
+      if (!j.cancelled && code && !j.error) j.error = (j.events.error && j.events.error.message) || `Stopped with exit code ${code}`;
       try { if (onDone) onDone(j); } catch (e) { j.error = e.message; }
     });
     job = j;

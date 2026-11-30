@@ -216,8 +216,6 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const fmt = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i]; };
-const lc = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-const under = (c, p) => { c = lc(c); p = lc(p); return c === p || c.startsWith(p + '\\'); };
 const when = (ms) => { const d = new Date(ms); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
 // Appends children, skipping the optional ones written as `cond ? el(...) : null`.
 const add = (parent, ...kids) => parent.append(...kids.flat().filter((k) => k != null && k !== false));
@@ -242,7 +240,7 @@ const S = {
   cat: 'projects', leaves: [], groups: [],
   form: { out: '', split: false, pass1: '', pass2: '', sendFile: '', unFile: '', rxHost: '', rxCode: '', rxOut: '',
     unClaude: true, unProjects: true, unSecrets: true, unEnv: false, unForce: false, maps: [], unPass: '' },
-  msg: {}, confirmed: null, packTotal: 0, dismissed: new Set(),
+  msg: {}, confirmed: new Set(), packTotal: 0, dismissed: new Set(),
 };
 const STEPS = {
   old: [
@@ -298,39 +296,40 @@ function buildLeaves(s) {
   const off = new Set(JSON.parse(sessionStorage.getItem('ccmove-off') || '[]'));
   const credOn = sessionStorage.getItem('ccmove-cred') === '1';
   const leaves = [], groups = [];
-  const leaf = (o) => { const l = { checked: true, size: 0, ...o }; l.key = l.kind + '|' + (l.paths[0] || l.name || ''); if (off.has(l.key)) l.checked = false; if (l.kind === 'cred') l.checked = credOn; leaves.push(l); return l; };
+  // Scan items arrive with their list (cat), a stable key, and for sessions the project items that hold their files.
+  const leaf = (o) => { const l = { checked: true, size: 0, paths: [], ...o }; if (off.has(l.key)) l.checked = false; if (l.kind === 'cred') l.checked = credOn; leaves.push(l); return l; };
   const group = (cat, title, sub, ls) => { if (ls.length) groups.push({ cat, title, sub, leaves: ls }); };
+  const label = (i) => ({
+    project: () => (i.name === null ? `Files sitting directly in this folder (${i.files})` : i.name),
+    session: () => i.title || 'Untitled session',
+    memory: () => 'Memory notes for this folder',
+    other: () => 'Other: ' + i.id,
+    claude: () => CLAUDE_NAMES[i.name] || i.name,
+    desktop: () => 'Claude desktop app session list',
+    secret: () => i.name,
+  })[i.kind]();
+  const toLeaf = (i) => leaf({ ...i, label: label(i), mono: (i.kind === 'project' && i.name !== null) || i.kind === 'secret',
+    sub: i.kind === 'session' ? when(i.mtime) : i.kind === 'claude' && CLAUDE_NAMES[i.name] ? i.name : i.kind === 'desktop' ? i.name : '' });
+  const bySize = (a, b) => b.size - a.size;
 
   for (const root of s.roots) {
-    const its = s.items.filter((i) => i.group === 'project' && i.root === root).sort((a, b) => b.size - a.size);
     const ex = s.excludedByRoot[root];
-    group('projects', root, ex ? `${plural(ex, 'build folder', 'build folders')} skipped` : '', its.map((i) => leaf({
-      cat: 'projects', kind: 'project', root, name: i.name, size: i.size, paths: i.paths, mono: i.name !== null,
-      label: i.name === null ? `Files sitting directly in this folder (${i.files})` : i.name })));
+    group('projects', root, ex ? `${plural(ex, 'build folder', 'build folders')} skipped` : '',
+      s.items.filter((i) => i.kind === 'project' && i.root === root).sort(bySize).map(toLeaf));
   }
   const byEnc = new Map();
-  for (const i of s.items.filter((i) => i.group === 'session')) { if (!byEnc.has(i.enc)) byEnc.set(i.enc, []); byEnc.get(i.enc).push(i); }
-  const encs = [...byEnc].sort((a, b) => b[1].reduce((t, i) => t + i.size, 0) - a[1].reduce((t, i) => t + i.size, 0));
-  for (const [enc, its] of encs) {
+  for (const i of s.items.filter((i) => i.cat === 'sessions')) { if (!byEnc.has(i.enc)) byEnc.set(i.enc, []); byEnc.get(i.enc).push(i); }
+  const total = (its) => its.reduce((t, i) => t + i.size, 0);
+  for (const [enc, its] of [...byEnc].sort((a, b) => total(b[1]) - total(a[1]))) {
     its.sort((a, b) => (a.kind === 'session') - (b.kind === 'session') || b.mtime - a.mtime);
-    const n = its.filter((i) => i.kind === 'session').length;
-    group('sessions', s.encPath[enc] || enc, plural(n, 'session', 'sessions'), its.map((i) => leaf({
-      cat: 'sessions', kind: 'session', enc, projectPath: s.encPath[enc] || null, size: i.size, paths: i.paths,
-      label: i.kind === 'session' ? (i.title || 'Untitled session') : i.kind === 'memory' ? 'Memory notes for this folder' : 'Other: ' + i.id,
-      sub: i.kind === 'session' ? when(i.mtime) : '' })));
+    group('sessions', s.encPath[enc] || enc, plural(its.filter((i) => i.kind === 'session').length, 'session', 'sessions'), its.map(toLeaf));
   }
-  const settings = s.items.filter((i) => i.group === 'claude').sort((a, b) => b.size - a.size).map((i) => leaf({
-    cat: 'settings', kind: 'claude', size: i.size, paths: i.paths, label: CLAUDE_NAMES[i.name] || i.name, sub: CLAUDE_NAMES[i.name] ? i.name : '' }));
-  const secrets = [];
-  for (const i of s.items.filter((i) => i.group === 'secret')) {
-    const desk = /\\Claude\\claude-code-sessions$/i.test(i.name);
-    const l = leaf({ cat: desk ? 'settings' : 'secrets', kind: 'secret', size: i.size, paths: i.paths, label: desk ? 'Claude desktop app session list' : i.name, mono: !desk });
-    (desk ? settings : secrets).push(l);
-  }
-  for (const n of s.env) secrets.push(leaf({ cat: 'secrets', kind: 'env', name: n, paths: [], label: 'Environment variable ' + n }));
-  if (s.credentials) secrets.push(leaf({ cat: 'secrets', kind: 'cred', paths: [], label: 'Your Claude login', sub: 'Better to sign in again with /login' }));
-  group('settings', null, '', settings);
-  group('secrets', null, '', secrets);
+  group('settings', null, '', s.items.filter((i) => i.cat === 'settings').sort(bySize).map(toLeaf));
+  group('secrets', null, '', [
+    ...s.items.filter((i) => i.cat === 'secrets').map(toLeaf),
+    ...s.env.map((n) => leaf({ key: 'env|' + n, cat: 'secrets', kind: 'env', name: n, label: 'Environment variable ' + n })),
+    ...(s.credentials ? [leaf({ key: 'cred', cat: 'secrets', kind: 'cred', label: 'Your Claude login', sub: 'Better to sign in again with /login' })] : []),
+  ]);
   S.leaves = leaves; S.groups = groups;
 }
 function saveChecks() {
@@ -343,22 +342,15 @@ const part = (sel, tot) => sel === tot ? fmt(tot) : fmt(sel) === fmt(tot) ? 'jus
 const catLeaves = (c) => S.leaves.filter((l) => l.cat === c);
 const selected = () => sum(S.leaves, true);
 
-// Sessions are only useful next to the folder they worked in.
+// Session folders whose sessions are coming but whose project files aren't: none of the project
+// items the scan listed in `needs` is checked.
 function orphans() {
-  if (!S.scan) return [];
-  const out = [], seen = new Set();
+  const checked = new Set(S.leaves.filter((l) => l.checked).map((l) => l.key));
+  const out = new Set();
   for (const l of S.leaves) {
-    if (l.kind !== 'session' || !l.checked || !l.projectPath || seen.has(l.enc)) continue;
-    seen.add(l.enc);
-    const p = l.projectPath, root = S.scan.roots.find((r) => under(p, r));
-    if (!root) continue;
-    const proj = S.leaves.filter((x) => x.kind === 'project' && x.root === root);
-    let covered;
-    if (lc(p) === lc(root)) covered = proj.some((x) => x.checked);
-    else { const top = lc(p).slice(lc(root).length + 1).split('\\')[0]; const hit = proj.find((x) => x.name !== null && x.name.toLowerCase() === top); covered = hit ? hit.checked : true; }
-    if (!covered) out.push(p);
+    if (l.kind === 'session' && l.checked && l.needs && l.needs.length && !l.needs.some((k) => checked.has(k))) out.add(S.scan.encPath[l.enc] || l.enc);
   }
-  return out;
+  return [...out];
 }
 
 // ===================================================================== rendering helpers
@@ -397,12 +389,12 @@ function field(label, input, hint) { return el('div', { class: 'field' }, el('la
 function textInput(key, props = {}) {
   return el('input', { type: props.type || 'text', class: props.class || '', style: props.style, placeholder: props.placeholder, spellcheck: 'false',
     autocomplete: props.autocomplete || 'off', 'aria-label': props.aria, value: S.form[key] || '',
-    oninput: (e) => { S.form[key] = e.target.value; S.confirmed = null; if (props.onchange) props.onchange(); } });
+    oninput: (e) => { S.form[key] = e.target.value; S.confirmed.clear(); if (props.onchange) props.onchange(); } });
 }
 function browseBtn(kind, key) {
   return el('button', { class: 'btn quiet', text: 'Browse', disabled: busy(), onclick: async () => {
     const r = await api('browse', { kind, initial: S.form[key] });
-    if (r.path) { S.form[key] = r.path; S.confirmed = null; render(); } else if (r.error) setMsg(key, r.error);
+    if (r.path) { S.form[key] = r.path; S.confirmed.clear(); render(); } else if (r.error) setMsg(key, r.error);
   } });
 }
 function logDetails(lines) {
@@ -436,7 +428,7 @@ VIEWS.pick = () => {
     const sp = j && j.kind === 'scan' && j.running && ev(j, 'scan-progress');
     if (sp) sub = `Found ${sp.files.toLocaleString()} files (${fmt(sp.bytes)}) so far. Nothing gets copied yet.`;
     if (failed) { text = 'The scan stopped'; sub = j.error || ''; }
-    const cancelled = failed && j.error === 'Cancelled.';
+    const cancelled = failed && j.cancelled;
     if (cancelled) { text = 'Scan stopped'; sub = 'Nothing was changed. Scan again when you are ready.'; }
     add(b, el('div', { class: 'scanning' }, el('div', {}, el('b', { text }), el('div', { class: 'hint', text: sub }),
       failed ? el('button', { class: 'btn', style: 'margin-top:16px', text: 'Scan again', onclick: startScan })
@@ -499,7 +491,7 @@ VIEWS.pick = () => {
   renderMeter();
   barButtons(el('button', { class: 'btn', text: 'Continue', disabled: !selected() || busy(), onclick: () => go('save') }));
 };
-function changed() { saveChecks(); S.confirmed = null; S.keepScroll = true; render(); }
+function changed() { saveChecks(); S.confirmed.clear(); S.keepScroll = true; render(); }
 function renderMeter() {
   const total = sum(S.leaves) || 1;
   const meter = el('div', { class: 'meter', role: 'img', 'aria-label': `Bringing ${fmt(selected())} of ${fmt(sum(S.leaves))}` },
@@ -531,11 +523,11 @@ async function startPack() {
   if (p1 !== p2) return setMsg('save', "The two passphrases don't match.");
   // Each warning asks once; clicking Pack it up again after reading it goes ahead.
   const sp = await api('space', { path: out });
-  const warning = sp.synced && S.confirmed !== 'synced' ? ['synced', 'That folder is inside OneDrive, which would upload the whole bundle. Click Pack it up again if you really want it there.']
-    : sp.free !== undefined && sp.free < selected() && S.confirmed !== 'space' ? ['space', `That drive has ${fmt(sp.free)} free. The bundle could need up to ${fmt(selected())}, usually less after compression. Click Pack it up again to try anyway, or pick another drive.`]
+  const warning = sp.synced && !S.confirmed.has('synced') ? ['synced', 'That folder is inside OneDrive, which would upload the whole bundle. Click Pack it up again if you really want it there.']
+    : sp.free !== undefined && sp.free < selected() && !S.confirmed.has('space') ? ['space', `That drive has ${fmt(sp.free)} free. The bundle could need up to ${fmt(selected())}, usually less after compression. Click Pack it up again to try anyway, or pick another drive.`]
       : null;
-  if (warning) { S.confirmed = warning[0]; return setMsg('save', warning[1], 'warn'); }
-  S.confirmed = null;
+  if (warning) { S.confirmed.add(warning[0]); return setMsg('save', warning[1], 'warn'); }
+  S.confirmed.clear();
   const skip = [], env = []; let cred = false;
   for (const l of S.leaves) {
     if (l.kind === 'env') { if (l.checked) env.push(l.name); continue; }
@@ -577,7 +569,7 @@ VIEWS.pack = () => {
     barButtons(el('button', { class: 'btn', text: 'Continue', onclick: () => go('move') }));
     return;
   }
-  const cancelled = j.error === 'Cancelled.';
+  const cancelled = j.cancelled;
   head('Packing stopped', '');
   add(b, el('div', { class: 'result bad' }, el('h2', { text: cancelled ? 'You cancelled it' : 'Something went wrong' }),
     el('p', { text: cancelled ? 'The half-made bundle was deleted. Nothing else changed.' : j.error })), logDetails(j.lines));
@@ -605,7 +597,7 @@ VIEWS.move = () => {
         el('div', { class: 'track' }, el('i', { style: `width:${(100 * t.done / Math.max(1, t.total)).toFixed(1)}%` }))) : null,
       el('p', { class: 'hint', style: 'margin-top:12px', text: peerText || 'Waiting for the new PC to connect. If Windows asks whether Node.js can use the network, allow it on private networks.' }));
   } else {
-    const failed = j && !j.running && j.code !== 0 && j.error !== 'Cancelled.';
+    const failed = j && !j.running && j.code !== 0 && !j.cancelled;
     add(net, field('Bundle to share', el('div', { class: 'row' }, textInput('sendFile', { class: 'grow path' }), browseBtn('open', 'sendFile'))),
       el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'btn', text: 'Share on my network', disabled: busy(), onclick: startSend })),
       msgBox('send'), msgBox('sendFile'),
@@ -712,7 +704,7 @@ VIEWS.restore = () => {
   }
   if (j && !S.dismissed.has(j.id)) {
     const r = ev(j, 'restored');
-    const pre = j.kind === 'preview', cancelled = j.error === 'Cancelled.';
+    const pre = j.kind === 'preview', cancelled = j.cancelled;
     const ok = !!r; // a restore with a few unwritable files still finished; it lists them
     const facts = r && [
       r.written ? `${plural(r.written, 'file', 'files')} ${pre ? 'would be' : r.written === 1 ? 'was' : 'were'} added or updated.` : pre ? 'Nothing would be added or updated.' : 'Nothing needed adding or updating.',

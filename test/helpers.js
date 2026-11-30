@@ -15,20 +15,33 @@ function tempDir(name) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `ccmove-${name}-`));
 }
 
-// Runs the CLI and returns { code, out, err }. The test flag skips the "Claude Code is running" guard,
-// because these tests usually run from inside Claude Code.
+// Runs the CLI with --events and returns { code, events, err }: events keyed by type (the last of each),
+// plus all of them in order as events.all. Tests read facts from events, not from English sentences.
 function run(args, opts = {}) {
-  const r = spawnSync(process.execPath, [CLI, ...args], {
+  const r = spawnSync(process.execPath, [CLI, ...args, '--events'], {
     encoding: 'utf8', cwd: opts.cwd, input: '',
-    env: { ...process.env, CCMOVE_PASSPHRASE: opts.pass ?? PASS, CCMOVE_TEST: '1', ...(opts.env || {}) },
+    env: { ...process.env, CCMOVE_PASSPHRASE: opts.pass ?? PASS },
     timeout: opts.timeout || 120000,
   });
-  return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+  const all = (r.stdout || '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const events = { all };
+  for (const e of all) events[e.t] = e;
+  return { code: r.status, events, err: r.stderr || '' };
 }
 
 function runAsync(args, opts = {}) {
-  return spawn(process.execPath, [CLI, ...args], {
-    cwd: opts.cwd, env: { ...process.env, CCMOVE_PASSPHRASE: PASS, CCMOVE_TEST: '1', ...(opts.env || {}) },
+  return spawn(process.execPath, [CLI, ...args, '--events'], { cwd: opts.cwd, env: { ...process.env, CCMOVE_PASSPHRASE: PASS } });
+}
+
+// The first event of type t from a running child.
+function nextEvent(child, t, ms = 15000) {
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    const to = setTimeout(() => reject(new Error('no ' + t + ' event')), ms);
+    child.stdout.on('data', (d) => {
+      buf += d;
+      for (const line of buf.split('\n')) { try { const e = JSON.parse(line); if (e.t === t) { clearTimeout(to); resolve(e); } } catch {} }
+    });
   });
 }
 
@@ -37,7 +50,7 @@ function write(file, data) {
   fs.writeFileSync(file, data);
 }
 
-const encodeProject = (p) => p.replace(/[^a-zA-Z0-9]/g, '-');
+const { encodeProject } = require('../lib/util');
 
 // A small but realistic old PC. Returns the paths the tests need.
 function makeSource(base) {
@@ -104,4 +117,4 @@ function hashTree(dir, skip = () => false) {
   return out;
 }
 
-module.exports = { CLI, PASS, tempDir, run, runAsync, write, makeSource, hashTree, encodeProject };
+module.exports = { CLI, PASS, tempDir, run, runAsync, nextEvent, write, makeSource, hashTree, encodeProject };
