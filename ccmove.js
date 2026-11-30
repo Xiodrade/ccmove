@@ -1154,10 +1154,28 @@ function cmdSend(args) {
     if (start > size) { res.writeHead(416); return res.end(); }
     res.writeHead(m ? 206 : 200, { 'content-length': size - start, 'content-type': 'application/octet-stream',
       ...(m ? { 'content-range': `bytes ${start}-${size - 1}/${size}` } : {}) });
-    log(`${req.socket.remoteAddress} is downloading from ${fmtBytes(start)}`);
+    const who = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    log(start ? `${who} is picking up where it stopped: ${fmtBytes(start)} of ${fmtBytes(size)} already there`
+      : `${who} started downloading ${fmtBytes(size)}`);
     const rs = fs.createReadStream(file, { start, highWaterMark: 1 << 20 });
+    const t0 = Date.now(); let sent = 0, last = 0;
+    rs.on('data', (c) => {
+      sent += c.length;
+      if (Date.now() - last > 1000) {
+        last = Date.now();
+        const rate = sent / Math.max(1, (Date.now() - t0) / 1000);
+        process.stdout.write(`\r  ${fmtBytes(start + sent)} / ${fmtBytes(size)}  ${fmtBytes(rate)}/s   `);
+      }
+    });
     rs.pipe(res);
-    res.on('close', () => { rs.destroy(); log(res.writableFinished ? `${req.socket.remoteAddress} finished` : `${req.socket.remoteAddress} disconnected`); });
+    res.on('close', () => {
+      rs.destroy();
+      const secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
+      const took = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+      process.stdout.write('\r' + ' '.repeat(60) + '\r');
+      log(res.writableFinished ? `${who} finished: sent ${fmtBytes(sent)} in ${took}. Close this window once the other PC says Done.`
+        : `${who} disconnected after ${fmtBytes(start + sent)} of ${fmtBytes(size)}. Running receive again picks up from there.`);
+    });
   });
   server.on('error', (e) => die(e.code === 'EADDRINUSE' ? `port ${port} is busy, pick another with --port` : e.message));
   server.listen(port, '0.0.0.0', () => {
