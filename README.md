@@ -12,7 +12,7 @@ Windows only for now. Requires Node 22.15 or newer on both PCs (for fast zstd co
 
 ## Point-and-click version
 
-Double-click `ccmove-gui.cmd`, or run `ccmove gui`. Your browser opens a page where you can:
+Double-click `ccmove-gui.cmd`, or run `ccmove gui`. Your browser opens a step-by-step page. Pick which PC you're on, then:
 
 - **Old PC:** scan, uncheck anything you don't want, make the bundle, and share it on your network.
 - **New PC:** download or pick the bundle, choose what to restore, preview the changes, and restore.
