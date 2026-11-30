@@ -39,7 +39,7 @@
     home: H, claude: H + '\\.claude', roots: [CODE, WORK], encPath, items,
     rejected: [{ path: H + '\\OneDrive\\Documents\\notes', why: 'OneDrive (syncs itself; reading would download cloud files)' }],
     excludedByRoot: { [CODE]: 214, [WORK]: 61 }, env: ['JAVA_HOME', 'ANDROID_HOME'], mcp: ['github', 'postgres'],
-    credentials: true, secrets: Array(7).fill('x'), links: [], errors: [], files: 18442, total: 0, at: Date.UTC(2026, 10, 30, 17, 5),
+    credentials: true, secrets: Array(7).fill('x'), links: [], errors: [], excluded: 275, files: 18442, total: 0, at: Date.UTC(2026, 10, 30, 17, 5),
   };
 
   // Freeze the page: no more polling the real ccmove, so injected state stays put.
@@ -48,7 +48,8 @@
   document.getElementById('hostline').textContent = 'Running on DESKTOP-ALEX';
   Object.assign(S.form, { out: 'E:\\claude-move.ccm', sendFile: 'E:\\claude-move.ccm', rxOut: H + '\\Downloads\\claude-move.ccm', unFile: H + '\\Downloads\\claude-move.ccm' });
 
-  const job = (kind, o) => ({ id: 'demo-' + kind, kind, running: true, code: null, error: null, lines: [], lineCount: 1, progress: '', started: Date.now() - 95000, info: {}, ...o });
+  // Fake jobs carry the same events the CLI sends with --events (see lib/ui.js).
+  const job = (kind, o) => ({ id: 'demo-' + kind, kind, running: true, code: null, error: null, events: {}, peers: [], lines: [], lineCount: 0, started: Date.now() - 95000, info: {}, ...o });
   window.__demo = (scene) => {
     S.dismissed = new Set(); S.job = null; S.msg = {};
     if (scene === 'start') { S.mode = null; S.step = null; }
@@ -60,22 +61,24 @@
     }
     if (scene === 'pack') {
       S.mode = 'old'; S.step = 'pack'; S.visited = new Set(['pick', 'save', 'pack']); S.packTotal = 12.4 * GB;
-      S.job = job('pack', { progress: '  9112 files, 7.9 GB read, 4.1 GB written' });
+      S.job = job('pack', { events: { progress: { t: 'progress', files: 9112, bytes: 7.9 * GB, written: 4.1 * GB } } });
     }
     if (scene === 'move') {
       S.mode = 'old'; S.step = 'move'; S.visited = new Set(['pick', 'save', 'pack', 'move']);
-      S.job = job('send', { progress: '  5.2 GB / 8.3 GB  141.6 MB/s',
-        lines: ['  ccmove receive 192.168.1.24:47474 4c7e19a2      # (Ethernet)', '  ccmove receive 192.168.1.31:47474 4c7e19a2      # (Wi-Fi)', '192.168.1.40 started downloading 8.3 GB'] });
+      S.job = job('send', {
+        events: {
+          listening: { t: 'listening', name: 'claude-move.ccm', size: 8.3 * GB, port: 47474, code: '4c7e19a2', addrs: [{ ip: '192.168.1.24', nic: 'Ethernet' }, { ip: '192.168.1.31', nic: 'Wi-Fi' }] },
+          transfer: { t: 'transfer', done: 5.2 * GB, total: 8.3 * GB, rate: 141.6 * MB },
+        },
+        peers: [{ t: 'peer', who: '192.168.1.40', state: 'started', done: 0, total: 8.3 * GB }],
+      });
     }
     if (scene === 'done') {
       S.mode = 'new'; S.step = 'restore'; S.visited = new Set(['get', 'what', 'restore']);
-      S.job = job('unpack', { running: false, code: 0, lines: [
-        'Bundle from DESKTOP-ALEX (alex), made 2026-11-30T17:08:11.000Z',
-        '.claude.json: 4 project entries and 2 MCP servers added (existing ones kept)',
-        "Restored 18190 files (12.1 GB in bundle) in 74s. 0 already identical, 0 kept because this PC's copy is newer.",
-        'Next steps on this PC:', '  1. Run `claude` and /login (your login does not travel).',
-        '  2. Reinstall dependencies per project: npm install, dotnet restore, pip install -r requirements.txt',
-        '  Also sign in again: git push (credential manager), gh auth login, Docker, Azure.'] });
+      S.job = job('unpack', { running: false, code: 0, lines: ['Bundle from DESKTOP-ALEX (alex), made 2026-11-30T17:08:11.000Z'], events: { restored: {
+        t: 'restored', dry: false, written: 18190, same: 0, keptNewer: 0, merged: 1, failed: 0, backups: 0, secs: 74, backupDir: null, kept: [], skipped: [], failedFiles: [],
+        nextSteps: ['Run claude and sign in with /login. Your login does not travel.', 'Reinstall dependencies in each project: npm install, dotnet restore, pip install -r requirements.txt.',
+          'Sign in again where Windows keeps the login: git push (credential manager), gh auth login, Docker, Azure.'] } } });
     }
     render();
     document.getElementById('hostline').textContent = 'Running on DESKTOP-ALEX';

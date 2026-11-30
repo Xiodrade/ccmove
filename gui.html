@@ -216,13 +216,11 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const fmt = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i]; };
-const unfmt = (s) => { const m = /([\d.]+)\s*([KMGT]?B)/.exec(s || ''); return m ? parseFloat(m[1]) * 1024 ** ['B', 'KB', 'MB', 'GB', 'TB'].indexOf(m[2]) : 0; };
 const lc = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 const under = (c, p) => { c = lc(c); p = lc(p); return c === p || c.startsWith(p + '\\'); };
 const when = (ms) => { const d = new Date(ms); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
-// Optional pieces of a view are written as `cond ? el(...) : null`; skip those instead of printing "null".
-const nativeAppend = Element.prototype.append;
-Element.prototype.append = function (...kids) { return nativeAppend.apply(this, kids.flat().filter((k) => k != null && k !== false)); };
+// Appends children, skipping the optional ones written as `cond ? el(...) : null`.
+const add = (parent, ...kids) => parent.append(...kids.flat().filter((k) => k != null && k !== false));
 const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const duration = (s) => s < 60 ? plural(Math.max(1, Math.round(s)), 'second', 'seconds') : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 
@@ -244,7 +242,7 @@ const S = {
   cat: 'projects', leaves: [], groups: [],
   form: { out: '', split: false, pass1: '', pass2: '', sendFile: '', unFile: '', rxHost: '', rxCode: '', rxOut: '',
     unClaude: true, unProjects: true, unSecrets: true, unEnv: false, unForce: false, maps: [], unPass: '' },
-  msg: {}, spaceOk: false, packTotal: 0, dismissed: new Set(),
+  msg: {}, confirmed: null, packTotal: 0, dismissed: new Set(),
 };
 const STEPS = {
   old: [
@@ -259,7 +257,16 @@ const STEPS = {
     { id: 'restore', label: 'Unlock and restore' },
   ],
 };
-const JOB_STEP = { scan: 'pick', pack: 'pack', send: 'move', receive: 'get', preview: 'restore', unpack: 'restore' };
+// Each kind of job: the side and step it belongs to, and what a finished one fills into the form.
+const JOBS = {
+  scan: { side: 'old', step: 'pick' },
+  pack: { side: 'old', step: 'pack', done: (j) => { if (j.code === 0 && !j.info.split) S.form.sendFile = j.info.out; } },
+  send: { side: 'old', step: 'move', done: (j) => { S.form.sendFile = j.info.bundle; } },
+  receive: { side: 'new', step: 'get', done: (j) => { if (j.code === 0) S.form.unFile = j.info.out; } },
+  preview: { side: 'new', step: 'restore', done: (j) => { S.form.unFile = j.info.bundle; } },
+  unpack: { side: 'new', step: 'restore', done: (j) => { S.form.unFile = j.info.bundle; } },
+};
+const ev = (j, t) => (j && j.events && j.events[t]) || null;
 const CAT = {
   projects: { name: 'Project folders', color: 'var(--c-projects)' },
   sessions: { name: 'Claude sessions', color: 'var(--c-sessions)' },
@@ -390,12 +397,12 @@ function field(label, input, hint) { return el('div', { class: 'field' }, el('la
 function textInput(key, props = {}) {
   return el('input', { type: props.type || 'text', class: props.class || '', style: props.style, placeholder: props.placeholder, spellcheck: 'false',
     autocomplete: props.autocomplete || 'off', 'aria-label': props.aria, value: S.form[key] || '',
-    oninput: (e) => { S.form[key] = e.target.value; if (key === 'out') S.spaceOk = false; if (props.onchange) props.onchange(); } });
+    oninput: (e) => { S.form[key] = e.target.value; S.confirmed = null; if (props.onchange) props.onchange(); } });
 }
 function browseBtn(kind, key) {
   return el('button', { class: 'btn quiet', text: 'Browse', disabled: busy(), onclick: async () => {
     const r = await api('browse', { kind, initial: S.form[key] });
-    if (r.path) { S.form[key] = r.path; S.spaceOk = false; render(); } else if (r.error) setMsg(key, r.error);
+    if (r.path) { S.form[key] = r.path; S.confirmed = null; render(); } else if (r.error) setMsg(key, r.error);
   } });
 }
 function logDetails(lines) {
@@ -409,7 +416,7 @@ const VIEWS = {};
 VIEWS.start = () => {
   head('Which PC is this?', 'ccmove copies your Claude Code sessions, your project folders and the secrets next to them from one Windows PC to another. Run it on both PCs.');
   $('bar').classList.add('hidden');
-  $('body').append(el('div', { class: 'choose-side' },
+  add($('body'), el('div', { class: 'choose-side' },
     el('button', { class: 'side', onclick: () => setMode('old') },
       el('b', { text: 'The old PC' }), el('span', { text: 'The one that has your projects and sessions right now.' }),
       el('div', { class: 'steps', text: 'Pick what to bring, lock it with a passphrase, and send it over.' })),
@@ -426,11 +433,12 @@ VIEWS.pick = () => {
   if (!S.scan) {
     let text = 'Looking through this PC', sub = 'A big setup takes a few minutes. Nothing gets copied yet.';
     const failed = j && j.kind === 'scan' && !j.running && j.code !== 0;
-    if (j && j.kind === 'scan' && j.running) { const m = /scanning (\d+) files (\d+)/.exec(j.progress || ''); if (m) sub = `Found ${Number(m[1]).toLocaleString()} files (${fmt(Number(m[2]))}) so far. Nothing gets copied yet.`; }
+    const sp = j && j.kind === 'scan' && j.running && ev(j, 'scan-progress');
+    if (sp) sub = `Found ${sp.files.toLocaleString()} files (${fmt(sp.bytes)}) so far. Nothing gets copied yet.`;
     if (failed) { text = 'The scan stopped'; sub = j.error || ''; }
     const cancelled = failed && j.error === 'Cancelled.';
     if (cancelled) { text = 'Scan stopped'; sub = 'Nothing was changed. Scan again when you are ready.'; }
-    b.append(el('div', { class: 'scanning' }, el('div', {}, el('b', { text }), el('div', { class: 'hint', text: sub }),
+    add(b, el('div', { class: 'scanning' }, el('div', {}, el('b', { text }), el('div', { class: 'hint', text: sub }),
       failed ? el('button', { class: 'btn', style: 'margin-top:16px', text: 'Scan again', onclick: startScan })
         : el('button', { class: 'btn quiet', style: 'margin-top:16px', text: 'Stop scanning', onclick: () => api('cancel', {}).then(poll) }))));
     barButtons(el('button', { class: 'btn', text: 'Continue', disabled: true }));
@@ -445,18 +453,18 @@ VIEWS.pick = () => {
     box.indeterminate = on > 0 && on < ls.length;
     const sel = sum(ls, true), tot = sum(ls);
     const pick = () => { S.cat = c; render(); };
-    cats.append(el('div', { class: 'cat' + (S.cat === c ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(S.cat === c), onclick: pick,
+    add(cats, el('div', { class: 'cat' + (S.cat === c ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(S.cat === c), onclick: pick,
       onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(); } } },
       box, el('span', { class: 'sw', style: `background:${CAT[c].color}` }),
       el('div', {}, el('div', { class: 't', text: CAT[c].name }), el('div', { class: 's', text: (part(sel, tot)) + `, ${on} of ${ls.length} picked` }))));
   }
-  cats.append(el('div', { class: 'note' }, `Scanned ${S.scan.files.toLocaleString()} files at ${new Date(S.scan.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. `,
+  add(cats, el('div', { class: 'note' }, `Scanned ${S.scan.files.toLocaleString()} files at ${new Date(S.scan.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. `,
     el('button', { class: 'textbtn', text: 'Scan again', disabled: busy(), onclick: startScan })));
 
   const detail = el('div', { class: 'detail' });
   const orph = orphans();
   if (orph.length && (S.cat === 'sessions' || S.cat === 'projects')) {
-    detail.append(el('div', { class: 'msg warn banner' }, "Some sessions are coming without the folder they worked in, so their files won't be on the new PC: ", el('span', { class: 'mono', text: orph.join(', ') })));
+    add(detail, el('div', { class: 'msg warn banner' }, "Some sessions are coming without the folder they worked in, so their files won't be on the new PC: ", el('span', { class: 'mono', text: orph.join(', ') })));
   }
   for (const g of S.groups.filter((g) => g.cat === S.cat)) {
     if (g.title) {
@@ -464,34 +472,34 @@ VIEWS.pick = () => {
       const box = el('input', { type: 'checkbox', 'data-k': 'grp|' + g.cat + '|' + g.title, checked: on === g.leaves.length, onchange: (e) => { for (const l of g.leaves) l.checked = e.target.checked; changed(); } });
       box.indeterminate = on > 0 && on < g.leaves.length;
       const sel = sum(g.leaves, true), tot = sum(g.leaves);
-      detail.append(el('label', { class: 'grp-h' }, box, el('span', { class: 'name mono', title: g.title }, g.title, g.sub ? el('span', { class: 'sub', text: g.sub }) : null),
+      add(detail, el('label', { class: 'grp-h' }, box, el('span', { class: 'name mono', title: g.title }, g.title, g.sub ? el('span', { class: 'sub', text: g.sub }) : null),
         el('span', { class: 'size', text: part(sel, tot) })));
     }
     for (const l of g.leaves) {
-      detail.append(el('label', { class: 'item' + (g.title ? '' : ' flat') },
+      add(detail, el('label', { class: 'item' + (g.title ? '' : ' flat') },
         el('input', { type: 'checkbox', 'data-k': 'leaf|' + l.key, checked: l.checked, onchange: (e) => { l.checked = e.target.checked; changed(); } }),
         el('span', { class: 'name' + (l.mono ? ' mono' : ''), title: l.label }, l.label, l.sub ? el('span', { class: 'sub', text: l.sub }) : null),
         el('span', { class: 'size', text: l.kind === 'env' || l.kind === 'cred' ? '' : fmt(l.size) })));
     }
   }
   if (S.cat === 'projects' && S.scan.rejected.length) {
-    detail.append(el('div', { class: 'info' }, 'Seen in your sessions but not included:',
+    add(detail, el('div', { class: 'info' }, 'Seen in your sessions but not included:',
       el('ul', {}, S.scan.rejected.map((r) => el('li', {}, el('span', { class: 'mono', text: r.path }), ' (' + r.why + ')')))));
   }
-  if (S.cat === 'settings' && S.scan.mcp.length) detail.append(el('div', { class: 'info', text: `Your MCP servers (${S.scan.mcp.join(', ')}) and project list come along too. Anything already set up on the new PC is kept.` }));
+  if (S.cat === 'settings' && S.scan.mcp.length) add(detail, el('div', { class: 'info', text: `Your MCP servers (${S.scan.mcp.join(', ')}) and project list come along too. Anything already set up on the new PC is kept.` }));
   if (S.cat === 'secrets') {
     const n = S.scan.secrets.length;
-    detail.append(el('div', { class: 'info' },
+    add(detail, el('div', { class: 'info' },
       el('div', { text: 'Everything here is encrypted inside the bundle.' }),
       n ? el('div', { text: `${plural(n, 'file that looks like a key or .env file is', 'files that look like keys or .env files are')} inside your project folders. They come along with their folder.` }) : null,
       el('div', { text: "Sign-ins Windows keeps in its own vault (git credential manager, GitHub CLI, Docker, Azure) can't be copied. You'll sign in to those again." }),
       S.scan.links.length ? el('div', { text: `${plural(S.scan.links.length, 'shortcut folder (symlink or junction) is', 'shortcut folders (symlinks or junctions) are')} skipped. Recreate them by hand if you need them.` }) : null));
   }
-  b.append(el('div', { class: 'picker' }, cats, detail));
+  add(b, el('div', { class: 'picker' }, cats, detail));
   renderMeter();
   barButtons(el('button', { class: 'btn', text: 'Continue', disabled: !selected() || busy(), onclick: () => go('save') }));
 };
-function changed() { saveChecks(); S.spaceOk = false; S.keepScroll = true; render(); }
+function changed() { saveChecks(); S.confirmed = null; S.keepScroll = true; render(); }
 function renderMeter() {
   const total = sum(S.leaves) || 1;
   const meter = el('div', { class: 'meter', role: 'img', 'aria-label': `Bringing ${fmt(selected())} of ${fmt(sum(S.leaves))}` },
@@ -504,31 +512,30 @@ function renderMeter() {
 // ===================================================================== old: save
 VIEWS.save = () => {
   head('Save and lock the bundle', 'Everything you picked goes into one file, locked with a passphrase. You type the same passphrase on the new PC, so keep it somewhere safe.');
-  $('body').append(
+  add($('body'), 
     field('Save the bundle to', el('div', { class: 'row' }, textInput('out', { class: 'grow path' }), browseBtn('save', 'out')),
       'A USB drive, another disk, or any folder outside OneDrive. A bundle in a synced folder gets uploaded to the cloud.'),
     msgBox('out'),
     el('div', { class: 'field' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: S.form.split, onchange: (e) => { S.form.split = e.target.checked; } }),
       el('span', {}, 'Split it into 3.9 GB pieces', el('small', { text: "Only for USB sticks formatted as FAT32, which can't hold files bigger than 4 GB. Sharing over the network needs a single file." })))),
-    field('Passphrase', el('div', { class: 'row' }, textInput('pass1', { type: 'password', class: 'grow', autocomplete: 'new-password', placeholder: 'At least 10 characters', aria: 'Passphrase' }),
-      textInput('pass2', { type: 'password', class: 'grow', autocomplete: 'new-password', placeholder: 'Type it again', aria: 'Passphrase again' }))),
+    field('Passphrase', el('div', { class: 'row' }, textInput('pass1', { type: 'password', class: 'grow', autocomplete: 'new-password', placeholder: `At least ${S.defaults.minPassphrase} characters`, aria: 'Passphrase' }),
+      textInput('pass2', { type: 'password', class: 'grow', autocomplete: 'new-password', placeholder: 'Type it again', aria: 'Passphrase again' })),
+      'Write it down. Without it, nobody can open the bundle, including you.'),
     msgBox('save'));
-  $('bar-left').append(el('div', { class: 'meter-text' }, 'Bringing ', el('b', { text: fmt(selected()) }), ', before compression'));
+  add($('bar-left'), el('div', { class: 'meter-text' }, 'Bringing ', el('b', { text: fmt(selected()) }), ', before compression'));
   barButtons(el('button', { class: 'btn quiet', text: 'Back', onclick: () => go('pick') }), el('button', { class: 'btn', text: 'Pack it up', disabled: busy(), onclick: startPack }));
 };
 async function startPack() {
-  const out = S.form.out.trim(), p1 = S.form.pass1, p2 = S.form.pass2;
-  if (p1.length < 10) return setMsg('save', 'The passphrase needs at least 10 characters.');
+  const out = S.form.out.trim(), p1 = S.form.pass1, p2 = S.form.pass2, min = S.defaults.minPassphrase;
+  if (p1.length < min) return setMsg('save', `The passphrase needs at least ${min} characters.`);
   if (p1 !== p2) return setMsg('save', "The two passphrases don't match.");
-  if (/\\onedrive(\\| - )/i.test(out) && !S.spaceOk) { S.spaceOk = true; return setMsg('save', 'That folder is inside OneDrive, which would upload the whole bundle. Click Pack it up again if you really want it there.', 'warn'); }
-  if (!S.spaceOk) {
-    const sp = await api('space', { path: out });
-    if (sp.free !== undefined && sp.free < selected()) {
-      S.spaceOk = true;
-      return setMsg('save', `That drive has ${fmt(sp.free)} free. The bundle could need up to ${fmt(selected())}, usually less after compression. Click Pack it up again to try anyway, or pick another drive.`, 'warn');
-    }
-  }
-  S.spaceOk = false;
+  // Each warning asks once; clicking Pack it up again after reading it goes ahead.
+  const sp = await api('space', { path: out });
+  const warning = sp.synced && S.confirmed !== 'synced' ? ['synced', 'That folder is inside OneDrive, which would upload the whole bundle. Click Pack it up again if you really want it there.']
+    : sp.free !== undefined && sp.free < selected() && S.confirmed !== 'space' ? ['space', `That drive has ${fmt(sp.free)} free. The bundle could need up to ${fmt(selected())}, usually less after compression. Click Pack it up again to try anyway, or pick another drive.`]
+      : null;
+  if (warning) { S.confirmed = warning[0]; return setMsg('save', warning[1], 'warn'); }
+  S.confirmed = null;
   const skip = [], env = []; let cred = false;
   for (const l of S.leaves) {
     if (l.kind === 'env') { if (l.checked) env.push(l.name); continue; }
@@ -548,32 +555,31 @@ VIEWS.pack = () => {
   if (!j) { head('Pack', "Nothing's being packed right now. Go back to save and lock to start."); barButtons(el('button', { class: 'btn quiet', text: 'Back', onclick: () => go('save') })); return; }
   if (j.running) {
     head('Packing your files', "You can keep using the PC. Closing this page doesn't stop it. Closing the ccmove window does.");
-    const m = /(\d+) files, ([\d.]+ [KMGT]?B) read, ([\d.]+ [KMGT]?B) written/.exec(j.progress || '');
-    const read = m ? unfmt(m[2]) : 0, total = S.packTotal || 0;
+    const p = ev(j, 'progress');
+    const read = p ? p.bytes : 0, total = S.packTotal || 0;
     const frac = total ? Math.min(0.99, read / total) : 0;
     const secs = (Date.now() - j.started) / 1000, rate = read / Math.max(1, secs);
-    b.append(el('div', { class: 'progress' },
-      el('div', { class: 'now', text: total && m ? `${Math.round(frac * 100)}% packed` : 'Packing' }),
-      el('div', { class: 'nums', text: m ? `${Number(m[1]).toLocaleString()} files, ${m[2]}${total ? ' of ' + fmt(total) : ''} read, ${m[3]} written` + (rate > 0 && total && secs > 5 ? `, about ${duration((total - read) / rate)} left` : '') : 'Getting started' }),
+    add(b, el('div', { class: 'progress' },
+      el('div', { class: 'now', text: total && p ? `${Math.round(frac * 100)}% packed` : 'Packing' }),
+      el('div', { class: 'nums', text: p ? `${p.files.toLocaleString()} files, ${fmt(read)}${total ? ' of ' + fmt(total) : ''} read, ${fmt(p.written)} written` + (rate > 0 && total && secs > 5 ? `, about ${duration((total - read) / rate)} left` : '') : 'Getting started' }),
       el('div', { class: 'track' + (total ? '' : ' unknown') }, el('i', { style: `width:${(frac * 100).toFixed(1)}%` }))));
     barButtons(el('button', { class: 'btn danger', text: 'Cancel', onclick: () => api('cancel', {}).then(poll) }));
     return;
   }
   if (j.code === 0) {
-    const m = /Packed (\d+) files \(([^)]+)\) into ([\d.]+ [KMGT]?B) in (\d+)s/.exec(j.lines.find((l) => /^Packed /.test(l)) || '');
-    const where = (j.lines.find((l) => /^(Bundle|Parts): /.test(l)) || '').replace(/^(Bundle|Parts): /, '');
+    const d = ev(j, 'packed');
     head('Your bundle is ready', '');
-    b.append(el('div', { class: 'result good' }, el('h2', { text: 'Packed and locked' }),
-      m ? el('p', { text: `${Number(m[1]).toLocaleString()} files, ${m[2]}, ` + (unfmt(m[3]) < unfmt(m[2]) * 0.95 ? `squeezed into ${m[3]}` : `saved as a ${m[3]} bundle`) + ` in ${duration(Number(m[4]))}.` }) : null,
-      el('p', {}, 'Saved to ', el('span', { class: 'mono', text: where }))),
-      j.lines.some((l) => /could not be read/.test(l)) ? el('div', { class: 'msg warn', text: 'Some files were in use and got left out. They are listed under Show details.' }) : null,
+    add(b, el('div', { class: 'result good' }, el('h2', { text: 'Packed and locked' }),
+      d ? el('p', { text: `${d.files.toLocaleString()} files, ${fmt(d.bytes)}, ` + (d.written < d.bytes * 0.95 ? `squeezed into ${fmt(d.written)}` : `saved as a ${fmt(d.written)} bundle`) + ` in ${duration(d.secs)}.` }) : null,
+      d ? el('p', {}, 'Saved to ', el('span', { class: 'mono', text: d.parts ? `${d.out}.001 to .${String(d.parts).padStart(3, '0')}` : d.out })) : null),
+      d && d.unreadable ? el('div', { class: 'msg warn', text: `${plural(d.unreadable, 'file was', 'files were')} in use and got left out. Show details lists them.` }) : null,
       logDetails(j.lines));
     barButtons(el('button', { class: 'btn', text: 'Continue', onclick: () => go('move') }));
     return;
   }
   const cancelled = j.error === 'Cancelled.';
   head('Packing stopped', '');
-  b.append(el('div', { class: 'result bad' }, el('h2', { text: cancelled ? 'You cancelled it' : 'Something went wrong' }),
+  add(b, el('div', { class: 'result bad' }, el('h2', { text: cancelled ? 'You cancelled it' : 'Something went wrong' }),
     el('p', { text: cancelled ? 'The half-made bundle was deleted. Nothing else changed.' : j.error })), logDetails(j.lines));
   barButtons(el('button', { class: 'btn', text: 'Back to save and lock', onclick: () => go('save') }));
 };
@@ -584,30 +590,34 @@ VIEWS.move = () => {
   const j = S.job && S.job.kind === 'send' ? S.job : null;
   const net = el('div', { class: 'way' }, el('h2', { text: 'Over your network' }), el('p', { text: 'Both PCs need to be on the same network. Usually the fastest way.' }));
   if (j && j.running) {
-    const addrs = [];
-    for (const l of j.lines) { const m = /ccmove receive (\S+) ([0-9a-f]{8})\s+#\s*\((.*)\)/.exec(l); if (m) addrs.push({ addr: m[1], code: m[2], nic: m[3] }); }
-    const events = j.lines.filter((l) => /started downloading|picking up|finished:|disconnected/.test(l));
-    const pm = /([\d.]+ [KMGT]?B) \/ ([\d.]+ [KMGT]?B)\s+([\d.]+ [KMGT]?B)\/s/.exec(j.progress || '');
-    net.append(el('div', { class: 'handoff' },
+    const l = ev(j, 'listening'), t = ev(j, 'transfer'), peer = j.peers[j.peers.length - 1];
+    const peerText = peer && {
+      started: `${peer.who} started downloading ${fmt(peer.total)}.`,
+      resumed: `${peer.who} is picking up where it stopped, with ${fmt(peer.done)} already there.`,
+      finished: `${peer.who} got the whole bundle in ${duration(peer.secs)}. You can stop sharing once the new PC says it's done.`,
+      disconnected: `${peer.who} disconnected after ${fmt(peer.done)} of ${fmt(peer.total)}. Clicking Download again on the new PC picks up from there.`,
+    }[peer.state];
+    add(net, el('div', { class: 'handoff' },
       el('div', { class: 'lbl', text: 'On the new PC, open ccmove, pick "The new PC", and type in this address' }),
-      addrs.length ? addrs.map((a) => el('div', {}, el('span', { class: 'addr', text: a.addr }), el('span', { class: 'hint', text: '  (' + a.nic + ')' }))) : el('div', { text: 'Starting' }),
-      el('div', { class: 'lbl', text: 'and this code' }), el('div', { class: 'code', text: addrs[0] ? addrs[0].code : '' })),
-      pm ? el('div', { class: 'progress' }, el('div', { class: 'nums', text: `${pm[1]} of ${pm[2]} sent, ${pm[3]}/s` }),
-        el('div', { class: 'track' }, el('i', { style: `width:${(100 * unfmt(pm[1]) / Math.max(1, unfmt(pm[2]))).toFixed(1)}%` }))) : null,
-      el('p', { class: 'hint', style: 'margin-top:12px', text: events.length ? events[events.length - 1] : 'Waiting for the new PC to connect. If Windows asks whether Node.js can use the network, allow it on private networks.' }));
+      l ? l.addrs.map((a) => el('div', {}, el('span', { class: 'addr', text: `${a.ip}:${l.port}` }), el('span', { class: 'hint', text: `  (${a.nic})` }))) : el('div', { text: 'Starting' }),
+      el('div', { class: 'lbl', text: 'and this code' }), el('div', { class: 'code', text: l ? l.code : '' })),
+      t ? el('div', { class: 'progress' }, el('div', { class: 'nums', text: `${fmt(t.done)} of ${fmt(t.total)} sent, ${fmt(t.rate)}/s` }),
+        el('div', { class: 'track' }, el('i', { style: `width:${(100 * t.done / Math.max(1, t.total)).toFixed(1)}%` }))) : null,
+      el('p', { class: 'hint', style: 'margin-top:12px', text: peerText || 'Waiting for the new PC to connect. If Windows asks whether Node.js can use the network, allow it on private networks.' }));
   } else {
-    net.append(field('Bundle to share', el('div', { class: 'row' }, textInput('sendFile', { class: 'grow path' }), browseBtn('open', 'sendFile'))),
+    const failed = j && !j.running && j.code !== 0 && j.error !== 'Cancelled.';
+    add(net, field('Bundle to share', el('div', { class: 'row' }, textInput('sendFile', { class: 'grow path' }), browseBtn('open', 'sendFile'))),
       el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'btn', text: 'Share on my network', disabled: busy(), onclick: startSend })),
       msgBox('send'), msgBox('sendFile'),
-      j && !j.running && j.code !== 0 && j.error !== 'Cancelled.' ? el('div', { class: 'msg error', text: /port \d+ is busy/.test(j.error) ? 'Sharing could not start because something else is already using its network port, most likely another ccmove share. Close that ccmove window and try again.' : 'Sharing stopped: ' + j.error }) : null,
-      j && !j.running && j.code !== 0 && j.error !== 'Cancelled.' ? logDetails(j.lines) : null,
-      j && !j.running && j.lines.some((l) => /finished:/.test(l)) ? el('div', { class: 'msg good', text: 'The new PC got the whole bundle. You can close ccmove here.' }) : null);
+      failed ? el('div', { class: 'msg error', text: 'Sharing stopped: ' + j.error }) : null,
+      failed ? logDetails(j.lines) : null,
+      j && !j.running && j.peers.some((p) => p.state === 'finished') ? el('div', { class: 'msg good', text: 'The new PC got the whole bundle. You can close ccmove here.' }) : null);
   }
   const usb = el('div', { class: 'way' }, el('h2', { text: 'With a USB stick' }), el('p', { text: 'Works anywhere, no network needed.' }),
     el('ol', {}, el('li', {}, 'Copy ', el('span', { class: 'mono', text: S.form.sendFile || 'the bundle file' }), ' to the stick.'),
       el('li', { text: 'Plug the stick into the new PC.' }), el('li', { text: 'Open ccmove there, pick "The new PC", and point it at the file.' })),
     S.form.split ? el('p', { class: 'hint', text: 'Your bundle is split into pieces. Copy all of them (.001, .002 and so on) into the same folder.' }) : null);
-  $('body').append(el('div', { class: 'ways' }, net, usb));
+  add($('body'), el('div', { class: 'ways' }, net, usb));
   barButtons(j && j.running ? el('button', { class: 'btn danger', text: 'Stop sharing', onclick: () => api('cancel', {}).then(poll) }) : el('button', { class: 'btn quiet', text: 'Back', onclick: () => go('pack') }));
 };
 async function startSend() {
@@ -626,13 +636,13 @@ VIEWS.get = () => {
   const net = el('div', { class: 'way' }, el('h2', { text: 'Download it from the old PC' }),
     el('p', { text: 'On the old PC, click "Share on my network". It shows an address and a code.' }));
   if (j && j.running) {
-    const pm = /([\d.]+ [KMGT]?B) \/ ([\d.]+ [KMGT]?B)\s+([\d.]+ [KMGT]?B)\/s/.exec(j.progress || '');
-    const frac = pm ? unfmt(pm[1]) / Math.max(1, unfmt(pm[2])) : 0;
-    net.append(el('div', { class: 'progress' }, el('div', { class: 'now', text: pm ? `${Math.round(frac * 100)}% downloaded` : 'Connecting' }),
-      el('div', { class: 'nums', text: pm ? `${pm[1]} of ${pm[2]}, ${pm[3]}/s` + (unfmt(pm[3]) ? `, about ${duration((unfmt(pm[2]) - unfmt(pm[1])) / unfmt(pm[3]))} left` : '') : '' }),
+    const t = ev(j, 'transfer');
+    const frac = t ? t.done / Math.max(1, t.total) : 0;
+    add(net, el('div', { class: 'progress' }, el('div', { class: 'now', text: t ? `${Math.round(frac * 100)}% downloaded` : 'Connecting' }),
+      el('div', { class: 'nums', text: t ? `${fmt(t.done)} of ${fmt(t.total)}, ${fmt(t.rate)}/s` + (t.rate ? `, about ${duration((t.total - t.done) / t.rate)} left` : '') : '' }),
       el('div', { class: 'track' }, el('i', { style: `width:${(frac * 100).toFixed(1)}%` }))));
   } else {
-    net.append(
+    add(net,
       el('div', { class: 'row', style: 'align-items:flex-start' },
         el('div', { style: 'flex:1 1 220px' }, field('Address', textInput('rxHost', { class: 'path', style: 'width:100%', placeholder: '192.168.0.20:47474' }))),
         el('div', { style: 'flex:0 1 150px' }, field('Code', textInput('rxCode', { class: 'path', style: 'width:100%', placeholder: '8 characters' })))),
@@ -642,7 +652,7 @@ VIEWS.get = () => {
       j && !j.running && j.code === 0 ? el('div', { class: 'msg good', text: 'Downloaded. Click Continue.' }) : null,
       j && !j.running && j.code !== 0 ? el('div', { class: 'msg error', text: j.error || 'The download stopped.' }) : null);
   }
-  $('body').append(el('div', { class: 'ways' }, net, file));
+  add($('body'), el('div', { class: 'ways' }, net, file));
   renderBarGet();
 };
 function renderBarGet() {
@@ -666,7 +676,7 @@ VIEWS.what = () => {
     el('span', { text: 'goes to' }),
     el('input', { type: 'text', class: 'path', placeholder: 'New location, like D:\\Dev', value: m.to, spellcheck: 'false', 'aria-label': 'New location', oninput: (e) => { m.to = e.target.value; } }),
     el('button', { class: 'textbtn', text: 'Remove', onclick: () => { S.form.maps.splice(i, 1); render(); } }))));
-  $('body').append(
+  add($('body'), 
     el('div', { class: 'pick3' },
       opt('unClaude', 'var(--c-sessions)', 'Claude sessions, memory and settings', 'Your conversations, memory notes, skills, plugins and settings.'),
       opt('unProjects', 'var(--c-projects)', 'Project folders', 'Your code and everything next to it.'),
@@ -693,42 +703,41 @@ VIEWS.restore = () => {
   const b = $('body');
   if (j && j.running) {
     head(j.kind === 'preview' ? 'Checking what would change' : 'Restoring', j.kind === 'preview' ? 'Nothing on this PC is being changed.' : 'Leave Claude Code closed until this finishes.');
-    const m = /(\d+) files, ([\d.]+ [KMGT]?B)/.exec(j.progress || '');
-    b.append(el('div', { class: 'progress' }, el('div', { class: 'now', text: m ? `${Number(m[1]).toLocaleString()} files so far` : 'Unlocking the bundle' }),
-      el('div', { class: 'nums', text: m ? `${m[2]} unpacked` : 'Checking the passphrase takes a few seconds.' }),
+    const p = ev(j, 'progress');
+    add(b, el('div', { class: 'progress' }, el('div', { class: 'now', text: p ? `${p.files.toLocaleString()} files so far` : 'Unlocking the bundle' }),
+      el('div', { class: 'nums', text: p ? `${fmt(p.bytes)} unpacked` : 'Checking the passphrase takes a few seconds.' }),
       el('div', { class: 'track unknown' }, el('i'))));
     barButtons(el('button', { class: 'btn danger', text: 'Cancel', onclick: () => api('cancel', {}).then(poll) }));
     return;
   }
   if (j && !S.dismissed.has(j.id)) {
-    const summary = j.lines.find((l) => /^(Restored|Would restore) /.test(l)) || '';
-    const next = []; let inNext = false;
-    for (const l of j.lines) { if (/^Next steps/.test(l)) { inNext = true; continue; } if (inNext && /^\s+/.test(l)) next.push(l.trim().replace(/^\d+\.\s*/, '').replace(/`/g, '')); }
-    const ok = j.code === 0, cancelled = j.error === 'Cancelled.', pre = j.kind === 'preview';
-    // Turn the CLI's one-line summary into plain sentences.
-    const n = /(?:Restored|Would restore) (\d+) files.*?(\d+) already identical, (\d+) kept/.exec(summary);
-    const [wrote, same, newer] = n ? n.slice(1).map(Number) : [0, 0, 0];
-    const facts = !n ? summary : [
-      wrote ? `${plural(wrote, 'file', 'files')} ${pre ? 'would be' : wrote === 1 ? 'was' : 'were'} added or updated.` : pre ? 'Nothing would be added or updated.' : 'Nothing needed adding or updating.',
-      same ? `${plural(same, 'file is', 'files are')} already the same here.` : '',
-      newer ? `${plural(newer, 'file', 'files')} ${pre ? 'would be' : newer === 1 ? 'was' : 'were'} left alone because this PC has a newer copy. Show details lists them.` : '',
+    const r = ev(j, 'restored');
+    const pre = j.kind === 'preview', cancelled = j.error === 'Cancelled.';
+    const ok = !!r; // a restore with a few unwritable files still finished; it lists them
+    const facts = r && [
+      r.written ? `${plural(r.written, 'file', 'files')} ${pre ? 'would be' : r.written === 1 ? 'was' : 'were'} added or updated.` : pre ? 'Nothing would be added or updated.' : 'Nothing needed adding or updating.',
+      r.same ? `${plural(r.same, 'file is', 'files are')} already the same here.` : '',
+      r.keptNewer ? `${plural(r.keptNewer, 'file', 'files')} ${pre ? 'would be' : r.keptNewer === 1 ? 'was' : 'were'} left alone because this PC has a newer copy. Show details lists them.` : '',
     ].filter(Boolean).join(' ');
     if (pre) head(ok ? "Here's what would change" : 'The preview stopped', ok ? 'Nothing was changed yet. Restore when it looks right.' : '');
-    else head(ok ? 'All moved in' : 'The restore stopped', '');
-    b.append(el('div', { class: 'result ' + (ok ? (pre ? 'plain' : 'good') : 'bad') },
+    else head(!ok ? 'The restore stopped' : r.failed ? 'Almost all moved in' : 'All moved in', '');
+    add(b, el('div', { class: 'result ' + (ok ? (pre ? 'plain' : 'good') : 'bad') },
       el('h2', { text: ok ? (pre ? 'Preview' : 'Restored') : cancelled ? 'You cancelled it' : 'Something went wrong' }),
       el('p', { text: ok ? facts : cancelled ? 'Anything replaced so far was backed up first.' : (j.error || '') })),
-      ok && next.length && j.kind === 'unpack' ? el('div', { class: 'result plain' }, el('h2', { text: 'What to do next' }), el('ul', {}, next.map((n) => el('li', { text: n })))) : null,
+      r && r.failed ? el('div', { class: 'result bad' }, el('h2', { text: `${plural(r.failed, 'file', 'files')} could not be written` }),
+        el('p', { text: 'Something on this PC had them open. Close other programs and restore again; it only redoes these.' }),
+        el('ul', {}, r.failedFiles.slice(0, 10).map((f) => el('li', { class: 'mono', text: f })))) : null,
+      r && r.nextSteps.length ? el('div', { class: 'result plain' }, el('h2', { text: 'What to do next' }), el('ul', {}, r.nextSteps.map((n) => el('li', { text: n })))) : null,
       logDetails(j.lines));
-    if (ok && j.kind === 'unpack') { barButtons(el('button', { class: 'btn', text: 'Close ccmove', onclick: quit })); return; }
-    if (ok && !S.form.unPass) b.append(field('Passphrase', el('div', { class: 'row' }, textInput('unPass', { type: 'password', class: 'grow', aria: 'Passphrase' }))));
-    if (ok) b.append(msgBox('restore'));
+    if (ok && !pre) { barButtons(el('button', { class: 'btn', text: 'Close ccmove', onclick: quit })); return; }
+    if (ok && !S.form.unPass) add(b, field('Passphrase', el('div', { class: 'row' }, textInput('unPass', { type: 'password', class: 'grow', aria: 'Passphrase' }))));
+    if (ok) add(b, msgBox('restore'));
     barButtons(el('button', { class: 'btn quiet', text: 'Back', onclick: () => { S.dismissed.add(j.id); render(); } }),
       ok ? el('button', { class: 'btn', text: 'Restore now', disabled: busy(), onclick: () => startRestore(false) }) : null);
     return;
   }
   head('Unlock and restore', 'Close every Claude Code window on this PC first. Preview shows what would change without touching anything.');
-  b.append(field('Passphrase', el('div', { class: 'row' }, textInput('unPass', { type: 'password', class: 'grow', aria: 'Passphrase' })), 'The one you typed when you made the bundle.'),
+  add(b, field('Passphrase', el('div', { class: 'row' }, textInput('unPass', { type: 'password', class: 'grow', aria: 'Passphrase' })), 'The one you typed when you made the bundle.'),
     el('p', { class: 'hint', style: 'margin-top:18px' }, 'Restoring from ', el('span', { class: 'mono', text: S.form.unFile || 'no file picked yet' }), '.'),
     msgBox('restore'));
   barButtons(el('button', { class: 'btn quiet', text: 'Back', onclick: () => go('what') }),
@@ -758,17 +767,12 @@ async function poll() {
     $('hostline').textContent = 'Running on ' + st.defaults.host;
     S.form.out = S.form.rxOut = st.defaults.bundle;
     // After a reload, land on the step of the running or last finished job, with the steps before it done.
-    const jk = st.job && JOB_STEP[st.job.kind] && (st.job.running || st.job.kind !== 'scan') ? st.job.kind : null;
-    if (jk) {
-      const m = ['pack', 'send', 'scan'].includes(jk) ? 'old' : 'new';
-      if (S.mode !== m) { S.mode = m; localStorage.setItem('ccmove-mode', m); }
-      S.step = JOB_STEP[jk];
-      if (jk === 'pack' || jk === 'send') S.packTotal = 0;
+    const kind = st.job && JOBS[st.job.kind] && (st.job.running || st.job.kind !== 'scan') ? JOBS[st.job.kind] : null;
+    if (kind) {
+      if (S.mode !== kind.side) { S.mode = kind.side; localStorage.setItem('ccmove-mode', kind.side); }
+      S.step = kind.step;
       for (const s of steps()) { S.visited.add(s.id); if (s.id === S.step) break; }
-      if (jk === 'pack' && st.job.code === 0 && !st.job.info.split) S.form.sendFile = st.job.info.out;
-      if (jk === 'send') S.form.sendFile = st.job.info.bundle;
-      if (jk === 'receive' && st.job.code === 0) S.form.unFile = st.job.info.out;
-      if (jk === 'preview' || jk === 'unpack') S.form.unFile = st.job.info.bundle;
+      if (kind.done) kind.done(st.job);
     } else if (S.mode) S.step = steps()[0].id;
     if (S.step) S.visited.add(S.step);
     rerender = true;
@@ -776,13 +780,10 @@ async function poll() {
   if (st.scan) { S.scan = st.scan; S.scanAt = st.scan.at; buildLeaves(st.scan); rerender = true; }
   const prev = S.job; S.job = st.job;
   const j = st.job;
-  if (j && !j.running && prev && prev.id === j.id && prev.running) {
-    if (j.code === 0 && j.kind === 'pack') S.form.sendFile = j.info.split ? '' : j.info.out;
-    if (j.code === 0 && j.kind === 'receive') S.form.unFile = j.info.out;
-  }
+  if (j && !j.running && prev && prev.id === j.id && prev.running && JOBS[j.kind] && JOBS[j.kind].done) JOBS[j.kind].done(j);
   maybeScan();
   // Re-render only when something visible changed, and never while someone is typing in a box.
-  const sig = JSON.stringify([j && [j.id, j.running, j.code, j.progress, j.lineCount], S.scanAt]);
+  const sig = JSON.stringify([j && [j.id, j.running, j.code, j.events, j.peers.length, j.lineCount], S.scanAt]);
   if (sig !== lastSig) { lastSig = sig; rerender = true; }
   const a = document.activeElement;
   const typing = a && a.tagName === 'INPUT' && a.type !== 'checkbox' && !(j && j.running);

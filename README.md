@@ -61,9 +61,11 @@ claude                               # then /login
 
 - Folders land at the same paths by default. If your Windows user name is different, that path is remapped automatically. To put a folder somewhere else, use for example `--map "C:\Dev=D:\Dev"`. Session files, project entries and memory paths are rewritten to match. Keeping the same paths is the most tested route, so use folder moves only when you need them.
 - Nothing is deleted. Any file that gets replaced is first copied to `~\.ccmove-backup\<time>\`.
-- When this PC's copy of a file is newer, it is kept (`--force` overrides that). `history.jsonl` is merged, not replaced.
+- When this PC's copy of a project file, secret, or Claude session is newer, it is kept (`--force` overrides that). Claude's own settings and plugins come from the bundle, and this PC's versions are backed up first. `history.jsonl` is merged, not replaced.
 - Existing `.claude.json` settings and login are kept. Only project entries and MCP servers that are missing get added.
 - `--apply-env` sets the bundle's user environment variables that are missing here (for example JAVA_HOME and ANDROID_HOME).
+- If a few files can't be written (another program has them open), the restore finishes, lists them, and running it again retries only those.
+- Only restore bundles you made yourself. A bundle decides where its project folders go, the same way a zip file does.
 
 ## Not moved on purpose
 
@@ -73,6 +75,10 @@ claude                               # then /login
 - Your Claude login. Use `/login` instead; `--include-credentials` exists but can sign out one of the PCs.
 - Machine-only Claude state: daemon, session-env, shell snapshots, telemetry.
 - Windows Credential Manager, DPAPI and keyring logins: git credential manager, gh, az, Docker. Sign in again for these.
+
+## Development
+
+`npm test` runs the end-to-end tests (`node --test`) against a fake home folder in your temp directory. They never touch your real Claude data. The code lives in `lib/`: `pack.js`, `unpack.js`, `lan.js` and `scan.js` are the commands, and `frames.js` and `bundle.js` define the encrypted file format.
 
 ## Note
 

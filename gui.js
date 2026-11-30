@@ -1,5 +1,6 @@
-// ccmove gui: a local web page that builds ccmove commands and shows their output.
-// The CLI does all the work; this only starts it and relays what it prints.
+// ccmove gui: a local web page that starts ccmove commands and shows their progress.
+// The CLI does all the work. It runs with --events, so this server reads structured JSON lines
+// from its stdout and keeps its human-readable stderr for the page's "Show details" list.
 'use strict';
 
 const fs = require('fs');
@@ -8,123 +9,128 @@ const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { MIN_PASSPHRASE, SYNCED_FOLDER } = require('./lib/util');
+const { bundleExists, removeBundle } = require('./lib/bundle');
 
 const CLI = path.join(__dirname, 'ccmove.js');
 const PAGE = path.join(__dirname, 'gui.html');
 const MAX_LINES = 3000;
 
+// Splits a stream into lines and calls onLine for each complete one.
+function lineSplitter(stream, onLine) {
+  let buf = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (d) => {
+    buf += d;
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop();
+    lines.forEach(onLine);
+  });
+  stream.on('end', () => { if (buf) onLine(buf); });
+}
+
 module.exports = function gui(args) {
   const token = crypto.randomBytes(16).toString('hex');
-  // Test hooks: point every command at a fake home.
-  const pass = [];
-  for (const k of ['home', 'appdata', 'claudeDir']) if (args[k]) pass.push('--' + k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()), String(args[k]));
-  for (const r of args.root || []) pass.push('--root', r);
+  // --home / --appdata / --claude-dir / --root are passed on to every command (another profile, or tests).
+  const passOn = [];
+  for (const k of ['home', 'appdata', 'claudeDir']) if (args[k]) passOn.push('--' + k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()), String(args[k]));
+  for (const r of args.root || []) passOn.push('--root', r);
   const home = args.home ? path.resolve(args.home) : os.homedir();
 
-  let job = null;      // the one running or last-finished job
-  let lastScan = null; // scan result survives later jobs
+  let job = null;      // the one running or last finished job
+  let lastScan = null; // survives later jobs
   let port = 0;
 
   function freeName(p) {
-    if (!fs.existsSync(p) && !fs.existsSync(p + '.001')) return p;
-    const ext = path.extname(p), base = p.slice(0, -ext.length);
-    for (let i = 2; ; i++) { const c = `${base}-${i}${ext}`; if (!fs.existsSync(c) && !fs.existsSync(c + '.001')) return c; }
+    if (!bundleExists(p)) return p;
+    const ext = path.extname(p), stem = p.slice(0, -ext.length);
+    for (let i = 2; ; i++) { const c = `${stem}-${i}${ext}`; if (!bundleExists(c)) return c; }
   }
   const downloads = path.join(home, 'Downloads');
   const defaultBundle = () => freeName(path.join(fs.existsSync(downloads) ? downloads : home, 'claude-move.ccm'));
 
-  function publicJob(j) {
-    if (!j) return null;
-    return { id: j.id, kind: j.kind, running: j.running, code: j.code, error: j.error, lines: j.lines.slice(-400),
-      lineCount: j.lines.length, progress: j.progress, started: j.started, ended: j.ended, info: j.info };
-  }
+  const publicJob = (j) => j && {
+    id: j.id, kind: j.kind, running: j.running, code: j.code, error: j.error, events: j.events, peers: j.peers.slice(-20),
+    lines: j.lines.slice(-400), lineCount: j.lines.length, started: j.started, info: j.info,
+  };
 
-  function run(kind, argv, { passphrase, info, onDone, collectStdout } = {}) {
-    const j = { id: crypto.randomBytes(4).toString('hex'), kind, running: true, code: null, error: null,
-      lines: [], progress: null, started: Date.now(), ended: null, info: info || {}, stdout: '' };
+  function run(kind, argv, { passphrase, info, onDone } = {}) {
     const env = { ...process.env };
     delete env.CCMOVE_PASSPHRASE;
-    if (passphrase) env.CCMOVE_PASSPHRASE = passphrase;
-    const child = spawn(process.execPath, [CLI, ...argv, ...pass], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    j.child = child;
-    const take = (text) => {
-      for (const raw of text.split(/\r|\n/)) {
-        const line = raw.replace(/\s+$/, '');
-        if (!line.trim()) continue;
-        // Live counters overwrite one status line instead of filling the log.
-        if (/^\s+(\d+ files,|scanning\.\.\.|[\d.]+ [KMGT]?B \/ )/.test(line) || /^scanning \d+ files \d+$/.test(line)) { j.progress = line.trim(); continue; }
-        j.lines.push(line);
-        if (j.lines.length > MAX_LINES) j.lines.splice(0, j.lines.length - MAX_LINES);
-      }
+    if (passphrase) env.CCMOVE_PASSPHRASE = passphrase; // only in the child's environment, never on its command line
+    const child = spawn(process.execPath, [CLI, ...argv, ...passOn, '--events'], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const j = {
+      id: crypto.randomBytes(4).toString('hex'), kind, running: true, code: null, error: null,
+      events: {}, peers: [], lines: [], started: Date.now(), info: info || {}, child,
     };
-    let outBuf = '', errBuf = '';
-    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (d) => {
-      if (collectStdout) { j.stdout += d; return; }
-      outBuf += d; const cut = Math.max(outBuf.lastIndexOf('\n'), outBuf.lastIndexOf('\r'));
-      if (cut >= 0) { take(outBuf.slice(0, cut)); outBuf = outBuf.slice(cut + 1); }
+    j.closed = new Promise((resolve) => child.on('close', resolve));
+    lineSplitter(child.stdout, (line) => {
+      let ev;
+      try { ev = JSON.parse(line); } catch { return; }
+      if (ev.t === 'peer') j.peers.push(ev);
+      j.events[ev.t] = ev;
     });
-    child.stderr.on('data', (d) => {
-      errBuf += d; const cut = Math.max(errBuf.lastIndexOf('\n'), errBuf.lastIndexOf('\r'));
-      if (cut >= 0) { take(errBuf.slice(0, cut)); errBuf = errBuf.slice(cut + 1); }
+    lineSplitter(child.stderr, (line) => {
+      if (!line.trim()) return;
+      j.lines.push(line.replace(/\s+$/, ''));
+      if (j.lines.length > MAX_LINES) j.lines.splice(0, j.lines.length - MAX_LINES);
     });
     child.on('error', (e) => { j.error = e.message; });
     child.on('close', (code) => {
-      take(outBuf); take(errBuf);
-      j.running = false; j.code = code; j.ended = Date.now(); j.child = null;
+      Object.assign(j, { running: false, code, child: null });
       if (j.cancelled) j.error = 'Cancelled.';
-      else if (code !== 0 && !j.error) j.error = (j.lines.filter((l) => /^ccmove: /.test(l)).pop() || `Stopped with exit code ${code}`).replace(/^ccmove: /, '');
-      try { onDone && onDone(j); } catch (e) { j.error = e.message; }
-      delete j.stdout;
+      else if (code && !j.error) j.error = (j.events.error && j.events.error.message) || `Stopped with exit code ${code}`;
+      try { if (onDone) onDone(j); } catch (e) { j.error = e.message; }
     });
     job = j;
     return j;
   }
 
-  // ------------------------------------------------------------ actions
+  // Ends the running command (and anything it started) by PID, then waits for it to exit.
+  async function stopJob() {
+    if (!job || !job.running || !job.child) return;
+    job.cancelled = true;
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(job.child.pid), '/T', '/F'], { windowsHide: true });
+    else job.child.kill();
+    await Promise.race([job.closed, new Promise((r) => setTimeout(r, 8000))]);
+  }
 
+  const needPath = (p, what) => {
+    const s = String(p || '').trim();
+    if (!s || !path.isAbsolute(s)) return { error: `Type the full path for ${what}, like C:\\Users\\you\\Downloads\\claude-move.ccm` };
+    if (!fs.existsSync(path.dirname(s))) return { error: 'That folder does not exist: ' + path.dirname(s) };
+    return { path: s };
+  };
+
+  // Each action: what it does, whether it may run while a command is busy, and whether it stops a scan.
   const actions = {
-    async scan() {
-      run('scan', ['pack', '--dry-run', '--json'], {
-        collectStdout: true,
-        onDone: (j) => { if (j.code === 0) { lastScan = JSON.parse(j.stdout); lastScan.at = Date.now(); } },
-      });
+    scan: { run: () => {
+      run('scan', ['pack', '--dry-run'], { onDone: (j) => { if (j.code === 0 && j.events.scan) lastScan = j.events.scan; } });
       return { ok: true };
-    },
+    } },
 
-    async pack(b) {
-      const out = String(b.out || '').trim();
-      if (!out || !path.isAbsolute(out)) return { error: 'Type the full path for the bundle, like C:\\Users\\you\\Downloads\\claude-move.ccm' };
-      if (fs.existsSync(out) || fs.existsSync(out + '.001')) return { error: 'A file with that name is already there. Pick another name.' };
-      if (!fs.existsSync(path.dirname(out))) return { error: 'That folder does not exist: ' + path.dirname(out) };
-      if (typeof b.passphrase !== 'string' || b.passphrase.length < 10) return { error: 'The passphrase needs at least 10 characters.' };
+    pack: { run: (b) => {
+      const out = needPath(b.out, 'the bundle');
+      if (out.error) return out;
+      if (bundleExists(out.path)) return { error: 'A file with that name is already there. Pick another name.' };
+      if (typeof b.passphrase !== 'string' || b.passphrase.length < MIN_PASSPHRASE) return { error: `The passphrase needs at least ${MIN_PASSPHRASE} characters.` };
       const sel = { skip: Array.isArray(b.skip) ? b.skip.map(String) : [], env: Array.isArray(b.env) ? b.env.map(String) : [], includeCredentials: !!b.includeCredentials };
       const selFile = path.join(os.tmpdir(), `ccmove-select-${crypto.randomBytes(6).toString('hex')}.json`);
       fs.writeFileSync(selFile, JSON.stringify(sel));
-      const argv = ['pack', out, '--select', selFile];
-      if (b.split) argv.push('--split', '3900M');
-      if (b.noClaude) argv.push('--no-claude');
+      const argv = ['pack', out.path, '--select', selFile, ...(b.split ? ['--split', '3900M'] : [])];
       run('pack', argv, {
-        passphrase: b.passphrase, info: { out, split: !!b.split },
-        onDone: (j) => {
-          fs.rmSync(selFile, { force: true });
-          if (j.code !== 0) removeBundle(out);
-        },
+        passphrase: b.passphrase, info: { out: out.path, split: !!b.split },
+        onDone: (j) => { fs.rmSync(selFile, { force: true }); if (j.code !== 0) removeBundle(out.path); },
       });
       return { ok: true };
-    },
+    } },
 
-    async unpack(b) {
+    unpack: { stopsScan: true, run: (b) => {
       const bundle = String(b.bundle || '').trim();
-      if (!bundle || (!fs.existsSync(bundle) && !fs.existsSync(bundle + '.001'))) return { error: 'Cannot find that bundle file. Check the path.' };
+      if (!bundle || !bundleExists(bundle)) return { error: 'Cannot find that bundle file. Check the path.' };
       if (typeof b.passphrase !== 'string' || !b.passphrase) return { error: 'Type the passphrase you used when you made the bundle.' };
       const argv = ['unpack', bundle];
-      if (b.dry) argv.push('--dry-run');
-      if (b.force) argv.push('--force');
-      if (b.applyEnv) argv.push('--apply-env');
-      if (b.noClaude) argv.push('--no-claude');
-      if (b.noProjects) argv.push('--no-projects');
-      if (b.noSecrets) argv.push('--no-secrets');
+      for (const [flag, on] of [['--dry-run', b.dry], ['--force', b.force], ['--apply-env', b.applyEnv], ['--no-claude', b.noClaude], ['--no-projects', b.noProjects], ['--no-secrets', b.noSecrets]]) if (on) argv.push(flag);
       for (const m of Array.isArray(b.maps) ? b.maps : []) {
         const from = String(m.from || '').trim(), to = String(m.to || '').trim();
         if (!from && !to) continue;
@@ -133,65 +139,43 @@ module.exports = function gui(args) {
       }
       run(b.dry ? 'preview' : 'unpack', argv, { passphrase: b.passphrase, info: { bundle } });
       return { ok: true };
-    },
+    } },
 
-    async send(b) {
+    send: { stopsScan: true, run: (b) => {
       const bundle = String(b.bundle || '').trim();
-      if (!fs.existsSync(bundle)) return { error: fs.existsSync(bundle + '.001') ? 'Network sharing needs a single file. Make the bundle again without splitting it.' : 'Cannot find that bundle file.' };
-      const argv = ['send', bundle];
-      if (b.port) argv.push('--port', String(Number(b.port)));
-      run('send', argv, { info: { bundle } });
+      if (!fs.existsSync(bundle)) return { error: bundleExists(bundle) ? 'Network sharing needs a single file. Make the bundle again without splitting it.' : 'Cannot find that bundle file.' };
+      run('send', ['send', bundle, ...(b.port ? ['--port', String(Number(b.port))] : [])], { info: { bundle } });
       return { ok: true };
-    },
+    } },
 
-    async receive(b) {
-      const host = String(b.host || '').trim(), code = String(b.code || '').trim(), out = String(b.out || '').trim();
+    receive: { stopsScan: true, run: (b) => {
+      const host = String(b.host || '').trim(), code = String(b.code || '').trim();
       if (!/^[\w.-]+(:\d+)?$/.test(host)) return { error: 'Type the address shown on the old PC, like 192.168.0.20:47474' };
       if (!/^[0-9a-f]{8}$/i.test(code)) return { error: 'The code is the 8 letters and numbers shown on the old PC.' };
-      if (!out || !path.isAbsolute(out)) return { error: 'Type the full path to save the bundle to.' };
-      if (!fs.existsSync(path.dirname(out))) return { error: 'That folder does not exist: ' + path.dirname(out) };
-      run('receive', ['receive', host, code, out], { info: { out } });
+      const out = needPath(b.out, 'where to save the bundle');
+      if (out.error) return out;
+      run('receive', ['receive', host, code, out.path], { info: { out: out.path } });
       return { ok: true };
-    },
+    } },
 
-    async cancel() { await stopJob(); return { ok: true }; },
+    cancel: { whileBusy: true, run: async () => { await stopJob(); return { ok: true }; } },
 
-    async space(b) {
+    space: { whileBusy: true, run: (b) => {
       let dir = path.dirname(String(b.path || ''));
       while (dir && !fs.existsSync(dir)) { const up = path.dirname(dir); if (up === dir) break; dir = up; }
-      try { const s = fs.statfsSync(dir); return { free: s.bavail * s.bsize, dir }; } catch (e) { return { error: e.message }; }
-    },
+      try { const s = fs.statfsSync(dir); return { free: s.bavail * s.bsize, synced: SYNCED_FOLDER.test(String(b.path || '')) }; }
+      catch (e) { return { error: e.message }; }
+    } },
 
-    async browse(b) {
-      return browseDialog(b.kind === 'open' ? 'open' : 'save', String(b.initial || ''));
-    },
+    browse: { whileBusy: true, run: (b) => browseDialog(b.kind === 'open' ? 'open' : 'save', String(b.initial || '')) },
 
-    async quit() { await stopJob(); setTimeout(() => process.exit(0), 200); return { ok: true }; },
+    quit: { whileBusy: true, run: async () => { await stopJob(); setTimeout(() => process.exit(0), 200); return { ok: true }; } },
   };
-
-  // Ends the running child (and anything it started) by PID, then waits for it to close.
-  function stopJob() {
-    if (!job || !job.running || !job.child) return Promise.resolve();
-    const j = job; j.cancelled = true;
-    const closed = new Promise((r) => { const t = setInterval(() => { if (!j.running) { clearInterval(t); r(); } }, 100); setTimeout(() => { clearInterval(t); r(); }, 8000); });
-    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(j.child.pid), '/T', '/F'], { windowsHide: true });
-    else j.child.kill();
-    return closed;
-  }
-
-  function removeBundle(out) {
-    fs.rmSync(out, { force: true });
-    for (let i = 1; i < 1000; i++) {
-      const p = `${out}.${String(i).padStart(3, '0')}`;
-      if (!fs.existsSync(p)) break;
-      fs.rmSync(p, { force: true });
-    }
-  }
 
   // ------------------------------------------------------------ server
 
-  const page = () => fs.readFileSync(PAGE, 'utf8');
   const okHost = (h) => h === `127.0.0.1:${port}` || h === `localhost:${port}`;
+  const okOrigin = (o) => !o || o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}`;
 
   const server = http.createServer(async (req, res) => {
     const send = (status, body, type = 'application/json') => {
@@ -200,33 +184,30 @@ module.exports = function gui(args) {
       res.end(type === 'application/json' ? JSON.stringify(body) : body);
     };
     try {
-      if (!okHost(req.headers.host || '')) return send(403, { error: 'bad host' });
-      const origin = req.headers.origin;
-      if (origin && origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`) return send(403, { error: 'bad origin' });
+      // Only this PC, only pages served by us, only with this launch's token.
+      if (!okHost(req.headers.host || '') || !okOrigin(req.headers.origin)) return send(403, { error: 'bad host' });
       const u = new URL(req.url, `http://127.0.0.1:${port}`);
       if (u.pathname === '/favicon.ico') { res.writeHead(204); return res.end(); }
-      const given = req.method === 'GET' && u.pathname === '/' ? u.searchParams.get('t') : req.headers['x-ccmove-token'];
-      const g = Buffer.from(String(given || '')), t = Buffer.from(token);
-      if (g.length !== t.length || !crypto.timingSafeEqual(g, t)) return send(403, { error: 'This page needs the link printed when ccmove gui started.' });
+      const given = Buffer.from(String((req.method === 'GET' && u.pathname === '/' ? u.searchParams.get('t') : req.headers['x-ccmove-token']) || ''));
+      if (given.length !== token.length || !crypto.timingSafeEqual(given, Buffer.from(token))) return send(403, { error: 'This page needs the link printed when ccmove gui started.' });
 
-      if (req.method === 'GET' && u.pathname === '/') return send(200, page(), 'text/html');
+      if (req.method === 'GET' && u.pathname === '/') return send(200, fs.readFileSync(PAGE, 'utf8'), 'text/html');
       if (req.method === 'GET' && u.pathname === '/api/state') {
         const have = Number(u.searchParams.get('scanAt') || 0);
-        return send(200, { job: publicJob(job), scan: lastScan && lastScan.at !== have ? lastScan : null, scanAt: lastScan ? lastScan.at : 0, defaults: { bundle: defaultBundle(), home, host: os.hostname() } });
+        return send(200, { job: publicJob(job), scan: lastScan && lastScan.at !== have ? lastScan : null, scanAt: lastScan ? lastScan.at : 0,
+          defaults: { bundle: defaultBundle(), home, host: os.hostname(), minPassphrase: MIN_PASSPHRASE } });
       }
-      if (req.method === 'POST' && u.pathname.startsWith('/api/')) {
-        const name = u.pathname.slice(5);
-        if (!Object.prototype.hasOwnProperty.call(actions, name)) return send(404, { error: 'unknown action' });
-        let body = '';
-        for await (const c of req) { body += c; if (body.length > 20e6) return send(413, { error: 'too big' }); }
-        let b = {}; try { b = body ? JSON.parse(body) : {}; } catch { return send(400, { error: 'bad json' }); }
-        // Restore-side actions don't need the scan, so they stop it instead of waiting for it.
-        if (job && job.running && job.kind === 'scan' && ['unpack', 'receive', 'send'].includes(name)) await stopJob();
-        const busy = job && job.running;
-        if (busy && !['cancel', 'space', 'browse', 'quit'].includes(name)) return send(409, { error: 'Something is still running. Wait for it or cancel it first.' });
-        return send(200, await actions[name](b));
-      }
-      send(404, { error: 'not found' });
+      if (req.method !== 'POST' || !u.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
+      const action = Object.prototype.hasOwnProperty.call(actions, u.pathname.slice(5)) ? actions[u.pathname.slice(5)] : null;
+      if (!action) return send(404, { error: 'unknown action' });
+      let body = '';
+      for await (const c of req) { body += c; if (body.length > 20e6) return send(413, { error: 'too big' }); }
+      let b;
+      try { b = body ? JSON.parse(body) : {}; } catch { return send(400, { error: 'bad json' }); }
+      // Restore-side actions don't need the scan, so they stop it instead of waiting for it.
+      if (job && job.running && job.kind === 'scan' && action.stopsScan) await stopJob();
+      if (job && job.running && !action.whileBusy) return send(409, { error: 'Something is still running. Wait for it or cancel it first.' });
+      return send(200, await action.run(b));
     } catch (e) { send(500, { error: e.message }); }
   });
 
@@ -241,7 +222,7 @@ module.exports = function gui(args) {
   });
 };
 
-// Native Windows file dialog through PowerShell. Fails soft: the page always has a text box.
+// The Windows file picker, through PowerShell. Fails soft: the page always has a text box.
 function browseDialog(kind, initial) {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') return resolve({ error: 'Browse only works on Windows. Type the path instead.' });
@@ -262,12 +243,12 @@ if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.FileName) }
       { env: { ...process.env, CCM_KIND: kind, CCM_INIT: initial }, windowsHide: true });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
-    child.on('error', () => resolve({ error: 'Could not open the file picker. Type the path instead.' }));
+    const failed = () => resolve({ error: 'Could not open the file picker. Type the path instead.' });
+    child.on('error', failed);
     child.on('close', (code) => {
-      let p = out.trim();
-      if (code !== 0) return resolve({ error: 'Could not open the file picker. Type the path instead.' });
-      if (kind === 'open') p = p.replace(/\.001$/i, '');
-      resolve({ path: p || null });
+      if (code !== 0) return failed();
+      const p = out.trim();
+      resolve({ path: (kind === 'open' ? p.replace(/\.001$/i, '') : p) || null });
     });
   });
 }
