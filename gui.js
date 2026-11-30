@@ -65,6 +65,7 @@ module.exports = function gui(args) {
       events: {}, peers: [], lines: [], started: Date.now(), info: info || {}, child,
       closed: new Promise((resolve) => child.on('close', resolve)),
     };
+    child.stdin.on('error', () => {}); // Cancel can race the command finishing on its own
     lineSplitter(child.stdout, (line) => {
       let ev;
       try { ev = JSON.parse(line); } catch { return; }
