@@ -1,0 +1,5 @@
+# Bundles hold your files and secrets (encrypted). Never commit them.
+*.ccm
+*.ccm.[0-9][0-9][0-9]
+*.ccmove-tmp
+node_modules/

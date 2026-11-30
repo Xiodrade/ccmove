@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ccmove</title>
+<style>
+  :root {
+    --bg: #f5f4f0; --panel: #ffffff; --ink: #1c2024; --muted: #5d6670; --line: #dcd9d2;
+    --accent: #1d5c87; --accent-ink: #ffffff; --warn-bg: #fff4dc; --warn-line: #e3c27a; --bad: #a3322a; --good: #2f6b3a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+  .top { display: flex; align-items: center; gap: 24px; height: 58px; }
+  .brand { font-weight: 700; font-size: 18px; letter-spacing: .2px; }
+  .brand small { font-weight: 400; color: var(--muted); font-size: 14px; margin-left: 8px; }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 17px 14px 14px; font: inherit; color: var(--muted); cursor: pointer; }
+  nav button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main.wrap { padding-top: 24px; padding-bottom: 110px; }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px; margin-bottom: 16px; }
+  .step > p.lead { margin: 0 0 14px; color: var(--muted); }
+  .num { display: inline-block; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); text-align: center; font-size: 13px; line-height: 24px; margin-right: 8px; font-weight: 600; }
+  button.btn { font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 5px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+  button.btn.secondary { background: var(--panel); color: var(--accent); }
+  button.btn:disabled { opacity: .45; cursor: default; }
+  button.link { background: none; border: 0; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; padding: 2px 4px; text-decoration: underline; }
+  label.field { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 14px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type=text], input[type=password] { font: inherit; padding: 7px 10px; border: 1px solid #b9b5ac; border-radius: 4px; background: #fff; min-width: 0; }
+  input.path { flex: 1 1 420px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 14px; }
+  input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; flex: none; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+  .check input { margin-top: 3px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+  .error { color: var(--bad); font-weight: 600; margin: 10px 0 0; }
+  .ok { color: var(--good); font-weight: 600; margin: 10px 0 0; }
+  .warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 5px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+  .warn ul { margin: 4px 0 0; padding-left: 20px; }
+
+  /* tree */
+  .sec { border-top: 1px solid var(--line); padding: 12px 0 6px; }
+  .sec:first-of-type { border-top: 0; }
+  .sec-head { display: flex; align-items: baseline; gap: 10px; }
+  .sec-head h3 { font-size: 15px; margin: 0; }
+  .sec-head .note { color: var(--muted); font-size: 13px; }
+  .item { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 8px; align-items: center; padding: 5px 4px; border-radius: 4px; }
+  .item:nth-child(even) { background: #faf9f6; }
+  .item .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .name .sub { color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+  .item .size { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13.5px; text-align: right; min-width: 72px; }
+  .item.group { font-weight: 600; }
+  .item.group .size { color: var(--ink); }
+  .kids { margin-left: 26px; border-left: 2px solid var(--line); padding-left: 8px; margin-bottom: 6px; }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13.5px; }
+  .left-out { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  .left-out li { margin: 2px 0; }
+
+  /* job output */
+  .job { margin-top: 14px; border: 1px solid var(--line); border-radius: 5px; background: #fbfaf7; }
+  .job-head { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .job-head .status { font-weight: 600; }
+  .job-head .progress { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .job-head button { margin-left: auto; }
+  .log { margin: 0; padding: 10px 12px; max-height: 340px; overflow: auto; font: 13px/1.5 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; word-break: break-all; color: #2a2f35; }
+
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); }
+  .bar .wrap { display: flex; align-items: center; gap: 16px; height: 64px; }
+  .bar .total { font-size: 15px; }
+  .bar .total b { font-variant-numeric: tabular-nums; }
+  .bar .spacer { flex: 1; }
+  .hidden { display: none !important; }
+  .maps .row { margin: 6px 0; }
+  .maps input.path { flex: 1 1 260px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="brand">ccmove <small id="hostline"></small></div>
+    <nav role="tablist">
+      <button role="tab" id="tab-pack" aria-selected="true">Old PC: pack</button>
+      <button role="tab" id="tab-restore" aria-selected="false">New PC: restore</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- ================= PACK ================= -->
+  <section id="view-pack">
+    <div class="step">
+      <h2><span class="num">1</span>Pick what to bring</h2>
+      <p class="lead">Everything is checked to start with. Uncheck anything you don't need on the other PC. Dependency and build folders like node_modules are never included. You'll reinstall those on the other PC.</p>
+      <div id="scan-status" class="row"></div>
+      <div id="tree"></div>
+      <div id="warnings"></div>
+    </div>
+
+    <div class="step">
+      <h2><span class="num">2</span>Make the bundle</h2>
+      <p class="lead">Everything you picked goes into one file, locked with a passphrase. You'll need the passphrase on the other PC, so write it down somewhere.</p>
+      <label class="field" for="pack-out">Save the bundle to</label>
+      <div class="row">
+        <input type="text" class="path" id="pack-out" spellcheck="false">
+        <button class="btn secondary" id="pack-browse">Browse</button>
+      </div>
+      <p class="hint">Avoid OneDrive or other synced folders. A big bundle there gets uploaded to the cloud.</p>
+      <div class="check"><input type="checkbox" id="pack-split"><label for="pack-split">Split into 3.9 GB pieces. Only needed for a USB stick formatted as FAT32, which can't hold files over 4 GB.</label></div>
+      <label class="field" for="pack-pass">Passphrase (at least 10 characters)</label>
+      <div class="row">
+        <input type="password" id="pack-pass" autocomplete="new-password" style="flex:1 1 240px">
+        <input type="password" id="pack-pass2" autocomplete="new-password" placeholder="Type it again" style="flex:1 1 240px">
+      </div>
+      <div class="row" style="margin-top:14px"><button class="btn" id="pack-go">Make the bundle</button></div>
+      <div id="pack-msg"></div>
+      <div id="pack-job"></div>
+    </div>
+
+    <div class="step">
+      <h2><span class="num">3</span>Get it to the other PC</h2>
+      <p class="lead">Copy the bundle file to a USB stick and plug it into the other PC. If both PCs are on the same network, you can share it from here instead.</p>
+      <label class="field" for="send-file">Bundle to share</label>
+      <div class="row">
+        <input type="text" class="path" id="send-file" spellcheck="false">
+        <button class="btn secondary" id="send-browse">Browse</button>
+        <button class="btn" id="send-go">Share on my network</button>
+      </div>
+      <p class="hint">Windows may ask whether Node.js can use the network. Allow it for private networks. Then open ccmove on the new PC and type in the address and code shown below.</p>
+      <div id="send-msg"></div>
+      <div id="send-job"></div>
+    </div>
+  </section>
+
+  <!-- ================= RESTORE ================= -->
+  <section id="view-restore" class="hidden">
+    <div class="step">
+      <h2><span class="num">1</span>Get the bundle</h2>
+      <div class="check"><input type="radio" name="src" id="src-file" checked><label for="src-file">It's already on this PC or on a USB stick</label></div>
+      <div class="check"><input type="radio" name="src" id="src-net"><label for="src-net">Download it from the old PC over the network</label></div>
+
+      <div id="src-net-box" class="hidden">
+        <p class="hint">On the old PC, click "Share on my network". It shows an address and a code. Type them in here.</p>
+        <div class="row" style="margin-top:8px">
+          <input type="text" id="rx-host" placeholder="Address, like 192.168.0.20:47474" style="flex:1 1 260px" spellcheck="false">
+          <input type="text" id="rx-code" placeholder="Code" style="width:140px" spellcheck="false">
+        </div>
+        <label class="field" for="rx-out">Save it to</label>
+        <div class="row">
+          <input type="text" class="path" id="rx-out" spellcheck="false">
+          <button class="btn secondary" id="rx-browse">Browse</button>
+          <button class="btn" id="rx-go">Download</button>
+        </div>
+        <p class="hint">If the download gets cut off, click Download again and it picks up where it stopped.</p>
+        <div id="rx-msg"></div>
+        <div id="rx-job"></div>
+      </div>
+
+      <label class="field" for="un-file">Bundle file</label>
+      <div class="row">
+        <input type="text" class="path" id="un-file" spellcheck="false" placeholder="C:\path\to\claude-move.ccm">
+        <button class="btn secondary" id="un-browse">Browse</button>
+      </div>
+      <p class="hint">For a split bundle, pick the .ccm.001 file. The other pieces need to be in the same folder.</p>
+    </div>
+
+    <div class="step">
+      <h2><span class="num">2</span>Choose what to restore</h2>
+      <div class="check"><input type="checkbox" id="un-claude" checked><label for="un-claude">Claude sessions, memory, settings, skills and plugins</label></div>
+      <div class="check"><input type="checkbox" id="un-projects" checked><label for="un-projects">Project folders</label></div>
+      <div class="check"><input type="checkbox" id="un-secrets" checked><label for="un-secrets">Secrets and sign-in files (.ssh, git config, user secrets)</label></div>
+      <div class="check"><input type="checkbox" id="un-env"><label for="un-env">Also set the environment variables this PC doesn't have yet (JAVA_HOME and so on)</label></div>
+      <div class="check"><input type="checkbox" id="un-force"><label for="un-force">Replace project files even when this PC already has a newer copy</label></div>
+      <p class="hint">Nothing gets deleted. Any file that gets replaced is copied to a .ccmove-backup folder in your user folder first.</p>
+
+      <label class="field">Put folders somewhere else (optional)</label>
+      <p class="hint" style="margin-top:0">Leave this empty and everything goes back to the same place it was on the old PC. That's the safest choice. A different Windows user name is handled for you.</p>
+      <div class="maps" id="maps"></div>
+      <button class="link" id="map-add">Add a folder move</button>
+    </div>
+
+    <div class="step">
+      <h2><span class="num">3</span>Restore</h2>
+      <p class="lead">Close every Claude Code window on this PC first. Preview shows what would change without touching anything.</p>
+      <label class="field" for="un-pass">Passphrase</label>
+      <div class="row"><input type="password" id="un-pass" autocomplete="off" style="flex:0 1 360px"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn secondary" id="un-preview">Preview changes</button>
+        <button class="btn" id="un-go">Restore now</button>
+      </div>
+      <div id="un-msg"></div>
+      <div id="un-job"></div>
+    </div>
+  </section>
+</main>
+
+<div class="bar" id="bar">
+  <div class="wrap">
+    <div class="total" id="total"></div>
+    <div class="spacer"></div>
+    <button class="link" id="quit">Close ccmove</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const TOKEN = new URLSearchParams(location.search).get('t') || '';
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+const fmt = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i]; };
+const lc = (p) => String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+const under = (c, p) => { c = lc(c); p = lc(p); return c === p || c.startsWith(p + '\\'); };
+const when = (ms) => { const d = new Date(ms); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+
+async function api(name, body) {
+  const r = await fetch('/api/' + name, { method: body === undefined ? 'GET' : 'POST', headers: { 'x-ccmove-token': TOKEN, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ error: 'ccmove stopped answering. Is its window still open?' }));
+  if (!r.ok && !j.error) j.error = 'Request failed (' + r.status + ')';
+  return j;
+}
+function say(target, text, kind = 'error') { const t = $(target); t.replaceChildren(text ? el('p', { class: kind, text }) : ''); }
+
+// ---------------------------------------------------------------- tabs
+function showTab(which) {
+  for (const t of ['pack', 'restore']) {
+    $('tab-' + t).setAttribute('aria-selected', String(t === which));
+    $('view-' + t).classList.toggle('hidden', t !== which);
+  }
+  $('total').classList.toggle('hidden', which !== 'pack');
+  localStorage.setItem('ccmove-tab', which);
+  currentTab = which;
+  if (which === 'pack' && defaults && !scan && !scanRequested) { scanRequested = true; startScan(); }
+}
+$('tab-pack').onclick = () => showTab('pack');
+$('tab-restore').onclick = () => showTab('restore');
+
+// ---------------------------------------------------------------- tree model
+const CLAUDE_NAMES = {
+  'settings.json': 'Settings', 'settings.local.json': 'Local settings', 'skills': 'Skills', 'plugins': 'Plugins',
+  'agents': 'Custom agents', 'commands': 'Custom slash commands', 'file-history': 'Undo history for file edits',
+  'history.jsonl': 'Prompt history (what the up arrow brings back)', 'todos': 'Task lists', 'plans': 'Saved plans',
+  'paste-cache': 'Pasted text that sessions refer to', 'uploads': 'Files you dropped into chats', 'CLAUDE.md': 'Your global instructions (CLAUDE.md)',
+  'keybindings.json': 'Keyboard shortcuts', 'feedback': 'Feedback drafts', 'jobs': 'Background job records', 'downloads': 'Downloads',
+};
+let scan = null, leaves = [], scanAt = 0;
+const groups = []; // { box, leaves, sizeEl, countEl }
+
+function buildTree(s) {
+  scan = s; leaves = []; groups.length = 0;
+  const tree = $('tree'); tree.replaceChildren();
+  const off = new Set(JSON.parse(sessionStorage.getItem('ccmove-off') || '[]'));
+  const leaf = (o) => { const l = { checked: true, size: 0, ...o }; l.key = l.kind + '|' + (l.paths[0] || l.name || ''); if (off.has(l.key)) l.checked = false; else if (l.kind === 'cred' && sessionStorage.getItem('ccmove-cred') === '1') l.checked = true; leaves.push(l); return l; };
+
+  const section = (title, note) => {
+    const sec = el('div', { class: 'sec' }, el('div', { class: 'sec-head' }, el('h3', { text: title }), note ? el('span', { class: 'note', text: note }) : null));
+    tree.append(sec); return sec;
+  };
+  const leafRow = (l, label, sub, mono) => {
+    const box = el('input', { type: 'checkbox' }); box.checked = l.checked;
+    box.addEventListener('change', () => { l.checked = box.checked; refresh(); });
+    l.box = box;
+    return el('label', { class: 'item' }, box, el('span', { class: 'name' + (mono ? ' mono' : ''), title: label }, label, sub ? el('span', { class: 'sub', text: sub }) : null), el('span'), el('span', { class: 'size', text: l.kind === 'env' ? '' : fmt(l.size) }));
+  };
+  const groupRow = (parent, title, kids, { open = false, mono = true, sub = '' } = {}) => {
+    const g = { leaves: kids.map((k) => k.l) };
+    const box = el('input', { type: 'checkbox' });
+    box.addEventListener('change', () => { for (const l of g.leaves) l.checked = box.checked; refresh(); });
+    const kidsBox = el('div', { class: 'kids' + (open ? '' : ' hidden') });
+    for (const k of kids) kidsBox.append(leafRow(k.l, k.label, k.sub, k.mono));
+    const toggle = el('button', { class: 'link', text: open ? 'Hide' : 'Show ' + kids.length });
+    toggle.addEventListener('click', (e) => { e.preventDefault(); const h = kidsBox.classList.toggle('hidden'); toggle.textContent = h ? 'Show ' + kids.length : 'Hide'; });
+    g.box = box; g.sizeEl = el('span', { class: 'size' });
+    const row = el('label', { class: 'item group' }, box, el('span', { class: 'name' + (mono ? ' mono' : ''), title }, title, sub ? el('span', { class: 'sub', text: sub }) : null), toggle, g.sizeEl);
+    parent.append(row, kidsBox);
+    groups.push(g);
+  };
+
+  // Project folders
+  const projSec = section('Project folders', 'The folders your Claude sessions worked in');
+  for (const root of s.roots) {
+    const its = s.items.filter((i) => i.group === 'project' && i.root === root).sort((a, b) => b.size - a.size);
+    const kids = its.map((i) => ({ l: leaf({ size: i.size, paths: i.paths, kind: 'project', root, name: i.name }),
+      label: i.name === null ? `Files sitting directly in this folder (${i.files})` : i.name, mono: i.name !== null }));
+    const ex = s.excludedByRoot[root];
+    if (kids.length) groupRow(projSec, root, kids, { sub: ex ? `${ex} build folders skipped` : '' });
+  }
+  if (s.rejected.length) {
+    projSec.append(el('div', { class: 'left-out' }, el('div', { text: 'Seen in your sessions but not included:' }),
+      el('ul', {}, ...s.rejected.map((r) => el('li', {}, el('span', { class: 'mono', text: r.path }), ' (' + r.why + ')')))));
+  }
+
+  // Sessions grouped by the folder they were started in
+  const sessSec = section('Claude sessions', 'Grouped by the folder each one was started in');
+  const byEnc = new Map();
+  for (const i of s.items.filter((i) => i.group === 'session')) { if (!byEnc.has(i.enc)) byEnc.set(i.enc, []); byEnc.get(i.enc).push(i); }
+  const encs = [...byEnc].sort((a, b) => b[1].reduce((t, i) => t + i.size, 0) - a[1].reduce((t, i) => t + i.size, 0));
+  for (const [enc, its] of encs) {
+    its.sort((a, b) => (a.kind === 'session') - (b.kind === 'session') || b.mtime - a.mtime);
+    const kids = its.map((i) => ({
+      l: leaf({ size: i.size, paths: i.paths, kind: 'session', enc, projectPath: s.encPath[enc] || null }),
+      label: i.kind === 'session' ? (i.title || 'Untitled session') : i.kind === 'memory' ? 'Memory notes for this folder' : 'Other: ' + i.id,
+      sub: i.kind === 'session' ? when(i.mtime) : '', mono: false,
+    }));
+    const n = its.filter((i) => i.kind === 'session').length;
+    groupRow(sessSec, s.encPath[enc] || enc, kids, { sub: `${n} session${n === 1 ? '' : 's'}` });
+  }
+
+  // Claude settings and tools
+  const cSec = section('Claude settings and tools');
+  for (const i of s.items.filter((i) => i.group === 'claude').sort((a, b) => b.size - a.size)) {
+    cSec.append(leafRow(leaf({ size: i.size, paths: i.paths, kind: 'claude' }), CLAUDE_NAMES[i.name] || i.name, CLAUDE_NAMES[i.name] ? i.name : ''));
+  }
+  if (s.mcp.length) cSec.append(el('p', { class: 'hint', text: 'MCP servers (' + s.mcp.join(', ') + ') and your project list come along too. Anything already set up on the new PC is kept.' }));
+
+  // Secrets
+  const sSec = section('Secrets and sign-ins', 'Encrypted inside the bundle');
+  for (const i of s.items.filter((i) => i.group === 'secret')) {
+    const desk = /\Claude\claude-code-sessions$/i.test(i.name);
+    (desk ? cSec : sSec).append(leafRow(leaf({ size: i.size, paths: i.paths, kind: 'secret' }), desk ? 'Claude desktop app session list' : i.name, desk ? i.name : '', !desk));
+  }
+  for (const n of s.env) sSec.append(leafRow(leaf({ kind: 'env', name: n, paths: [] }), 'Environment variable ' + n, ''));
+  if (s.credentials) {
+    const l = leaf({ kind: 'cred', paths: [], checked: false });
+    sSec.append(leafRow(l, 'Your Claude login', 'Better to sign in again with /login. Copying it can sign one of the PCs out.'));
+  }
+  const nSecret = s.secrets.length;
+  if (nSecret) sSec.append(el('p', { class: 'hint', text: `${nSecret} ${nSecret === 1 ? 'file that looks like a key or .env file is' : 'files that look like keys or .env files are'} inside the project folders above. They come along with their folder.` }));
+  sSec.append(el('p', { class: 'hint', text: "Sign-ins Windows keeps in its own vault (git credential manager, GitHub CLI, Docker, Azure) can't be copied. You'll sign in to those again." }));
+  if (s.links.length) sSec.append(el('p', { class: 'hint', text: `${s.links.length} shortcut folders (symlinks or junctions) are skipped. Recreate them by hand if you need them.` }));
+  refresh();
+}
+
+function refresh() {
+  for (const g of groups) {
+    const on = g.leaves.filter((l) => l.checked).length;
+    g.box.checked = on === g.leaves.length; g.box.indeterminate = on > 0 && on < g.leaves.length;
+    const tot = g.leaves.reduce((t, l) => t + l.size, 0), sel = g.leaves.reduce((t, l) => t + (l.checked ? l.size : 0), 0);
+    g.sizeEl.textContent = sel === tot ? fmt(tot) : fmt(sel) + ' of ' + fmt(tot);
+  }
+  for (const l of leaves) if (l.box) l.box.checked = l.checked;
+  sessionStorage.setItem('ccmove-off', JSON.stringify(leaves.filter((l) => !l.checked && l.kind !== 'cred').map((l) => l.key)));
+  sessionStorage.setItem('ccmove-cred', leaves.some((l) => l.kind === 'cred' && l.checked) ? '1' : '0');
+  const total = leaves.reduce((t, l) => t + l.size, 0), sel = selectedSize();
+  $('total').replaceChildren(scan ? el('span', {}, 'Bringing ', el('b', { text: fmt(sel) }), ' of ' + fmt(total) + ' before compression') : '');
+  warnOrphans();
+}
+const selectedSize = () => leaves.reduce((t, l) => t + (l.checked ? l.size : 0), 0);
+
+// Sessions are only useful next to the folder they worked in.
+function warnOrphans() {
+  const out = [];
+  const seen = new Set();
+  for (const l of leaves) {
+    if (l.kind !== 'session' || !l.checked || !l.projectPath || seen.has(l.enc)) continue;
+    seen.add(l.enc);
+    const p = l.projectPath;
+    const root = scan.roots.find((r) => under(p, r));
+    if (!root) continue; // folder was never part of the bundle (OneDrive, home folder)
+    const projLeaves = leaves.filter((x) => x.kind === 'project' && x.root === root);
+    let covered;
+    if (lc(p) === lc(root)) covered = projLeaves.some((x) => x.checked);
+    else {
+      const top = lc(p).slice(lc(root).length + 1).split('\\')[0];
+      const hit = projLeaves.find((x) => x.name !== null && x.name.toLowerCase() === top);
+      covered = hit ? hit.checked : true;
+    }
+    if (!covered) out.push(p);
+  }
+  $('warnings').replaceChildren(out.length ? el('div', { class: 'warn' }, "You're bringing sessions for folders you unchecked. Those sessions won't have their files on the other PC:",
+    el('ul', {}, ...out.map((p) => el('li', { class: 'mono', text: p })))) : '');
+}
+
+// ---------------------------------------------------------------- jobs
+const JOB_TARGET = { pack: 'pack-job', send: 'send-job', receive: 'rx-job', preview: 'un-job', unpack: 'un-job' };
+const JOB_TITLE = {
+  pack: ['Packing your files', 'Bundle made', 'Packing stopped'],
+  send: ['Sharing on your network', 'Sharing stopped', 'Sharing stopped'],
+  receive: ['Downloading', 'Download finished', 'Download stopped'],
+  preview: ['Checking the bundle', 'Preview finished. Nothing was changed.', 'Preview stopped'],
+  unpack: ['Restoring', 'Restore finished', 'Restore stopped'],
+};
+let lastJobId = null, lastLineCount = -1, lastScanAt = 0, wasRunning = {};
+
+function renderJob(j) {
+  for (const id of new Set(Object.values(JOB_TARGET))) if (!j || JOB_TARGET[j.kind] !== id) $(id).replaceChildren();
+  if (!j || !JOB_TARGET[j.kind]) return;
+  const box = $(JOB_TARGET[j.kind]);
+  const [run, done, fail] = JOB_TITLE[j.kind];
+  const status = j.running ? run : (j.code === 0 ? done : fail);
+  let panel = box.querySelector('.job');
+  if (!panel || panel.dataset.id !== j.id) {
+    panel = el('div', { class: 'job', 'data-id': j.id },
+      el('div', { class: 'job-head' }, el('span', { class: 'status' }), el('span', { class: 'progress' }), el('button', { class: 'btn secondary', text: 'Cancel', onclick: () => api('cancel', {}) })),
+      el('pre', { class: 'log' }));
+    box.replaceChildren(panel); lastLineCount = -1;
+  }
+  panel.querySelector('.status').textContent = status;
+  panel.querySelector('.status').style.color = j.running ? '' : j.code === 0 ? 'var(--good)' : 'var(--bad)';
+  panel.querySelector('.progress').textContent = j.running ? (j.progress || '') : (j.error ? j.error : '');
+  const btn = panel.querySelector('button');
+  btn.classList.toggle('hidden', !j.running);
+  btn.textContent = j.kind === 'send' ? 'Stop sharing' : 'Cancel';
+  if (j.lineCount !== lastLineCount) {
+    const log = panel.querySelector('.log');
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+    log.textContent = j.lines.join('\n');
+    if (atEnd) log.scrollTop = log.scrollHeight;
+    lastLineCount = j.lineCount;
+  }
+}
+
+function renderScanStatus(j) {
+  const s = $('scan-status');
+  if (j && j.kind === 'scan' && j.running) {
+    const m = /scanning (\d+) files (\d+)/.exec(j.progress || '');
+    s.replaceChildren(el('span', { text: m ? `Looking through this PC. ${Number(m[1]).toLocaleString()} files (${fmt(Number(m[2]))}) so far. A big setup takes a few minutes.` : 'Looking through this PC.' }),
+      el('button', { class: 'link', text: 'Cancel', onclick: () => api('cancel', {}) }));
+    return;
+  }
+  if (j && j.kind === 'scan' && !j.running && j.code !== 0) {
+    s.replaceChildren(el('span', { class: 'error', text: 'The scan stopped: ' + (j.error || '') }), el('button', { class: 'btn secondary', text: 'Try again', onclick: startScan }));
+    return;
+  }
+  if (scan) s.replaceChildren(el('span', { class: 'hint', text: `Found ${scan.files.toLocaleString()} files. Scanned at ${new Date(scan.at).toLocaleTimeString()}.` }), el('button', { class: 'link', text: 'Scan again', onclick: startScan }));
+  else s.replaceChildren(el('button', { class: 'btn', text: 'Scan this PC', onclick: startScan }));
+}
+async function startScan() {
+  scanRequested = true; const r = await api('scan', {}); if (r.error) $('scan-status').replaceChildren(el('span', { class: 'error', text: r.error })); poll(); }
+
+let defaults = null, scanRequested = false, currentTab = 'pack';
+async function poll() {
+  const st = await api('state?scanAt=' + lastScanAt);
+  if (st.error) { $('hostline').textContent = st.error; return; }
+  if (!defaults) {
+    defaults = st.defaults;
+    $('hostline').textContent = 'on ' + st.defaults.host;
+    $('pack-out').value = st.defaults.bundle;
+    $('rx-out').value = st.defaults.bundle;
+  }
+  if (!st.scanAt && !scanRequested && !(st.job && st.job.running) && currentTab === 'pack') { scanRequested = true; startScan(); }
+  if (st.scan && st.scan.at !== lastScanAt) { lastScanAt = st.scan.at; buildTree(st.scan); }
+  const j = st.job;
+  renderScanStatus(j);
+  renderJob(j);
+  if (j && !j.running && wasRunning[j.id]) {
+    delete wasRunning[j.id];
+    if (j.code === 0 && j.kind === 'pack') { if (!j.info.split) $('send-file').value = j.info.out; $('pack-pass').value = $('pack-pass2').value = ''; }
+    if (j.code === 0 && j.kind === 'receive') { $('un-file').value = j.info.out; }
+  }
+  if (j && j.running) wasRunning[j.id] = true;
+  // A running scan only blocks packing; the restore buttons stop it themselves.
+  const busy = !!(j && j.running), scanning = busy && j.kind === 'scan';
+  $('pack-go').disabled = busy;
+  for (const b of ['send-go', 'rx-go', 'un-preview', 'un-go']) $(b).disabled = busy && !scanning;
+}
+setInterval(poll, 800);
+
+// ---------------------------------------------------------------- pack
+let spaceOk = false;
+$('pack-out').addEventListener('input', () => { spaceOk = false; });
+$('pack-go').onclick = async () => {
+  say('pack-msg', '');
+  if (!scan) return say('pack-msg', 'Wait for the scan to finish first.');
+  const out = $('pack-out').value.trim(), p1 = $('pack-pass').value, p2 = $('pack-pass2').value;
+  if (p1.length < 10) return say('pack-msg', 'The passphrase needs at least 10 characters.');
+  if (p1 !== p2) return say('pack-msg', "The two passphrases don't match.");
+  if (/\\onedrive(\\| - )/i.test(out) && !spaceOk) { spaceOk = true; return say('pack-msg', "That's inside OneDrive, which would upload the whole bundle. Click Make the bundle again if you really want it there.", 'warn'); }
+  if (!spaceOk) {
+    const sp = await api('space', { path: out });
+    if (sp.free !== undefined && sp.free < selectedSize()) {
+      spaceOk = true;
+      return say('pack-msg', `That drive has ${fmt(sp.free)} free. The bundle could need up to ${fmt(selectedSize())}, less after compression. Click Make the bundle again to try anyway, or pick another drive.`, 'warn');
+    }
+  }
+  spaceOk = false;
+  const skip = [], env = [];
+  let cred = false;
+  for (const l of leaves) {
+    if (l.kind === 'env') { if (l.checked) env.push(l.name); continue; }
+    if (l.kind === 'cred') { cred = l.checked; continue; }
+    if (!l.checked) skip.push(...l.paths);
+  }
+  const r = await api('pack', { out, split: $('pack-split').checked, passphrase: p1, skip, env, includeCredentials: cred });
+  if (r.error) return say('pack-msg', r.error);
+  poll();
+};
+$('pack-browse').onclick = () => browse('save', 'pack-out');
+
+// ---------------------------------------------------------------- send
+$('send-go').onclick = async () => {
+  say('send-msg', '');
+  const r = await api('send', { bundle: $('send-file').value.trim() });
+  if (r.error) return say('send-msg', r.error);
+  poll();
+};
+$('send-browse').onclick = () => browse('open', 'send-file');
+
+// ---------------------------------------------------------------- restore
+for (const id of ['src-file', 'src-net']) $(id).addEventListener('change', () => $('src-net-box').classList.toggle('hidden', !$('src-net').checked));
+$('rx-go').onclick = async () => {
+  say('rx-msg', '');
+  const r = await api('receive', { host: $('rx-host').value.trim(), code: $('rx-code').value.trim(), out: $('rx-out').value.trim() });
+  if (r.error) return say('rx-msg', r.error);
+  poll();
+};
+$('rx-browse').onclick = () => browse('save', 'rx-out');
+$('un-browse').onclick = () => browse('open', 'un-file');
+
+function addMap(from = '', to = '') {
+  const row = el('div', { class: 'row' },
+    el('input', { type: 'text', class: 'path from', placeholder: 'Old location, like C:\\Dev', spellcheck: 'false' }),
+    el('span', { text: 'goes to' }),
+    el('input', { type: 'text', class: 'path to', placeholder: 'New location, like D:\\Dev', spellcheck: 'false' }),
+    el('button', { class: 'link', text: 'Remove', onclick: () => row.remove() }));
+  row.querySelector('.from').value = from; row.querySelector('.to').value = to;
+  $('maps').append(row);
+}
+$('map-add').onclick = () => addMap();
+
+async function restore(dry) {
+  say('un-msg', '');
+  const maps = [...$('maps').querySelectorAll('.row')].map((r) => ({ from: r.querySelector('.from').value, to: r.querySelector('.to').value }));
+  if (!$('un-claude').checked && !$('un-projects').checked && !$('un-secrets').checked) return say('un-msg', 'Check at least one thing to restore.');
+  const r = await api('unpack', {
+    bundle: $('un-file').value.trim().replace(/\.001$/i, ''), passphrase: $('un-pass').value, dry, maps,
+    noClaude: !$('un-claude').checked, noProjects: !$('un-projects').checked, noSecrets: !$('un-secrets').checked,
+    applyEnv: $('un-env').checked, force: $('un-force').checked,
+  });
+  if (r.error) return say('un-msg', r.error);
+  poll();
+}
+$('un-preview').onclick = () => restore(true);
+$('un-go').onclick = () => restore(false);
+
+async function browse(kind, target) {
+  const r = await api('browse', { kind, initial: $(target).value });
+  if (r.path) { $(target).value = r.path; $(target).dispatchEvent(new Event('input')); }
+}
+
+$('quit').onclick = async () => {
+  await api('quit', {});
+  document.body.replaceChildren(el('main', { class: 'wrap' }, el('div', { class: 'step', style: 'margin-top:40px' }, el('h2', { text: 'ccmove is closed' }), el('p', { text: 'You can close this tab.' }))));
+};
+
+showTab(localStorage.getItem('ccmove-tab') || 'pack');
+poll();
+</script>
+</body>
+</html>
