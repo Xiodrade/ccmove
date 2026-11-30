@@ -15,10 +15,10 @@
     --line: rgba(26, 37, 48, .12); --line-soft: rgba(26, 37, 48, .07); --control: rgba(26, 37, 48, .26);
     --accent: #0e6b66; --accent-hover: #0b5a56; --accent-ink: #ffffff; --accent-soft: #e4f0ee;
     --c-projects: #2f6690; --c-sessions: #4e7f52; --c-settings: #7c8b97; --c-secrets: #c08424;
-    --bad: #b3261e; --bad-soft: #fbeceb; --good: #2e7d4f; --good-soft: #e9f4ec; --warn-ink: #7a4f0c; --warn-soft: #fdf4e3; --warn-line: rgba(192, 132, 36, .45);
+    --bad: #b3261e; --bad-soft: #fbeceb; --bad-line: rgba(179, 38, 30, .35); --good: #2e7d4f; --good-soft: #e9f4ec; --warn-ink: #7a4f0c; --warn-soft: #fdf4e3; --warn-line: rgba(192, 132, 36, .45);
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
     --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    --r-control: 8px; --r-card: 12px; --r-panel: 14px;
+    --r-bar: 4px; --r-control: 8px; --r-card: 12px; --r-panel: 14px;
     --ease: cubic-bezier(.22, 1, .36, 1);
   }
   * { box-sizing: border-box; }
@@ -70,7 +70,7 @@
   .btn:active { transform: scale(.98); }
   .btn.quiet { background: var(--pane); color: var(--ink); border-color: var(--control); }
   .btn.quiet:hover { background: var(--raised); }
-  .btn.danger { background: var(--pane); color: var(--bad); border-color: rgba(179, 38, 30, .35); }
+  .btn.danger { background: var(--pane); color: var(--bad); border-color: var(--bad-line); }
   .btn.danger:hover { background: var(--bad-soft); }
   .btn:disabled { opacity: .45; cursor: default; transform: none; }
   .field { margin: 20px 0 0; max-width: 760px; }
@@ -126,9 +126,9 @@
 
   /* ---------- load meter: the one rich element ---------- */
   .meter { display: flex; gap: 2px; height: 12px; max-width: 640px; }
-  .meter::after { content: ""; flex: 1; background: var(--raised); border-radius: 0 4px 4px 0; }
+  .meter::after { content: ""; flex: 1; background: var(--raised); border-radius: 0 var(--r-bar) var(--r-bar) 0; }
   .meter i { display: block; height: 100%; min-width: 0; }
-  .meter i:first-child { border-radius: 4px 0 0 4px; }
+  .meter i:first-child { border-radius: var(--r-bar) 0 0 var(--r-bar); }
   .meter-text { margin-top: 8px; font-size: 14px; color: var(--muted); }
   .meter-text b { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 600; }
   .meter-text .warnline { color: var(--warn-ink); margin-left: 12px; }
@@ -137,9 +137,10 @@
   .progress { max-width: 760px; margin-top: 20px; }
   .progress .now { font: 600 20px/1.3 var(--display); font-variant-numeric: tabular-nums; }
   .progress .nums { color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 4px; }
-  .track { height: 8px; background: var(--raised); border-radius: 4px; overflow: hidden; margin-top: 16px; }
-  .track i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform .5s var(--ease); }
+  .track { height: 8px; background: var(--raised); border-radius: var(--r-bar); overflow: hidden; margin-top: 16px; }
+  .track i { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform .5s var(--ease); }
   .track.unknown i { width: 28%; transform: none; animation: slide 1.6s var(--ease) infinite alternate; }
+  /* The unknown bar is 28% wide; translateX is relative to its own width, so 72 / 28 = 257% reaches the end. */
   @keyframes slide { from { transform: translateX(0); } to { transform: translateX(257%); } }
   @media (prefers-reduced-motion: reduce) { .track i { transition: none; } .track.unknown i { animation: none; } .btn:active { transform: none; } }
   .result { max-width: 760px; margin-top: 20px; padding: 20px 24px; border-radius: var(--r-card); }
@@ -378,9 +379,10 @@ function render() {
   const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
   b.className = 'body'; b.replaceChildren();
   $('bar-left').replaceChildren(); $('bar-right').replaceChildren(); $('bar').classList.remove('hidden');
-  (S.mode && VIEWS[S.step] ? VIEWS[S.step] : VIEWS.start)();
+  const view = S.mode && VIEWS[S.step] ? VIEWS[S.step] : VIEWS.start;
+  view();
   $('main').classList.toggle('wide', b.classList.contains('flush'));
-  $('main').classList.toggle('start', !S.mode);
+  $('main').classList.toggle('start', view === VIEWS.start);
   const d = b.querySelector('.detail'); if (d && S.keepScroll) d.scrollTop = scroll;
   if (focusKey) { const f = [...document.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focusKey); if (f) f.focus(); }
   S.keepScroll = false;
@@ -415,6 +417,8 @@ function browseBtn(kind, key) {
     if (r.path) { S.form[key] = r.path; S.confirmed.clear(); render(); } else if (r.error) setMsg(key, r.error);
   } });
 }
+// A progress bar filled to frac (0 to 1), or a moving 'working' bar when the total isn't known (null).
+const track = (frac) => el('div', { class: 'track' + (frac == null ? ' unknown' : '') }, el('i', frac == null ? {} : { style: `--p:${Math.min(1, Math.max(0, frac)).toFixed(4)}` }));
 function logDetails(lines) {
   if (!lines || !lines.length) return null;
   return el('details', { class: 'log' }, el('summary', { text: 'Show details' }), el('ol', {}, lines.map((l) => el('li', { text: l.trim() }))));
@@ -512,8 +516,9 @@ VIEWS.pick = () => {
 function changed() { saveChecks(); S.confirmed.clear(); S.keepScroll = true; render(); }
 function renderMeter() {
   const total = sum(S.leaves) || 1;
+  const parts = Object.keys(CAT).map((c) => [c, sum(catLeaves(c), true)]).filter(([, size]) => size > 0);
   const meter = el('div', { class: 'meter', role: 'img', 'aria-label': `Bringing ${fmt(selected())} of ${fmt(sum(S.leaves))}` },
-    Object.keys(CAT).filter((c) => sum(catLeaves(c), true) > 0).map((c) => el('i', { style: `width:${(100 * sum(catLeaves(c), true) / total).toFixed(2)}%;background:${CAT[c].color}`, title: `${CAT[c].name}: ${fmt(sum(catLeaves(c), true))}` })));
+    parts.map(([c, size]) => el('i', { style: `width:${(100 * size / total).toFixed(2)}%;background:${CAT[c].color}`, title: `${CAT[c].name}: ${fmt(size)}` })));
   const orph = orphans().length;
   $('bar-left').replaceChildren(meter, el('div', { class: 'meter-text' }, 'Bringing ', el('b', { text: part(selected(), sum(S.leaves)) }), ', before compression',
     orph ? el('span', { class: 'warnline', text: `${plural(orph, 'session folder is', 'session folders are')} missing its project folder` }) : null));
@@ -572,7 +577,7 @@ VIEWS.pack = () => {
     add(b, el('div', { class: 'progress' },
       el('div', { class: 'now', text: total && p ? `${Math.round(frac * 100)}% packed` : 'Packing' }),
       el('div', { class: 'nums', text: p ? `${p.files.toLocaleString()} files, ${fmt(read)}${total ? ' of ' + fmt(total) : ''} read, ${fmt(p.written)} written` + (rate > 0 && total && secs > 5 ? `, about ${duration((total - read) / rate)} left` : '') : 'Getting started' }),
-      el('div', { class: 'track' + (total ? '' : ' unknown') }, el('i', { style: `transform:scaleX(${frac.toFixed(4)})` }))));
+      track(total ? frac : null)));
     barButtons(el('button', { class: 'btn danger', text: 'Cancel', onclick: () => api('cancel', {}).then(poll) }));
     return;
   }
@@ -612,7 +617,7 @@ VIEWS.move = () => {
       l ? l.addrs.map((a) => el('div', {}, el('span', { class: 'addr', text: `${a.ip}:${l.port}` }), el('span', { class: 'hint', text: `  (${a.nic})` }))) : el('div', { text: 'Starting' }),
       el('div', { class: 'lbl', text: 'and this code' }), el('div', { class: 'code', text: l ? l.code : '' })),
       t ? el('div', { class: 'progress' }, el('div', { class: 'nums', text: `${fmt(t.done)} of ${fmt(t.total)} sent, ${fmt(t.rate)}/s` }),
-        el('div', { class: 'track' }, el('i', { style: `transform:scaleX(${(t.done / Math.max(1, t.total)).toFixed(4)})` }))) : null,
+        track(t.done / Math.max(1, t.total))) : null,
       el('p', { class: 'hint', style: 'margin-top:12px', text: peerText || 'Waiting for the new PC to connect. If Windows asks whether Node.js can use the network, allow it on private networks.' }));
   } else {
     const failed = j && !j.running && j.code !== 0 && !j.cancelled;
@@ -650,7 +655,7 @@ VIEWS.get = () => {
     const frac = t ? t.done / Math.max(1, t.total) : 0;
     add(net, el('div', { class: 'progress' }, el('div', { class: 'now', text: t ? `${Math.round(frac * 100)}% downloaded` : 'Connecting' }),
       el('div', { class: 'nums', text: t ? `${fmt(t.done)} of ${fmt(t.total)}, ${fmt(t.rate)}/s` + (t.rate ? `, about ${duration((t.total - t.done) / t.rate)} left` : '') : '' }),
-      el('div', { class: 'track' }, el('i', { style: `transform:scaleX(${frac.toFixed(4)})` }))));
+      track(frac)));
   } else {
     add(net,
       el('div', { class: 'row', style: 'align-items:flex-start' },
@@ -716,7 +721,7 @@ VIEWS.restore = () => {
     const p = ev(j, 'progress');
     add(b, el('div', { class: 'progress' }, el('div', { class: 'now', text: p ? `${p.files.toLocaleString()} files so far` : 'Unlocking the bundle' }),
       el('div', { class: 'nums', text: p ? `${fmt(p.bytes)} unpacked` : 'Checking the passphrase takes a few seconds.' }),
-      el('div', { class: 'track unknown' }, el('i'))));
+      track(null)));
     barButtons(el('button', { class: 'btn danger', text: 'Cancel', onclick: () => api('cancel', {}).then(poll) }));
     return;
   }
