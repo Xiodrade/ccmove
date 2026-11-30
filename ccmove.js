@@ -1158,7 +1158,7 @@ function cmdSend(args) {
     log(start ? `${who} is picking up where it stopped: ${fmtBytes(start)} of ${fmtBytes(size)} already there`
       : `${who} started downloading ${fmtBytes(size)}`);
     const rs = fs.createReadStream(file, { start, highWaterMark: 1 << 20 });
-    const t0 = Date.now(); let sent = 0, last = 0;
+    const t0 = Date.now(); let sent = 0, last = t0;
     rs.on('data', (c) => {
       sent += c.length;
       if (Date.now() - last > 1000) {
