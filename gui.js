@@ -50,8 +50,11 @@ module.exports = function gui(args) {
   const defaultBundle = () => freeName(path.join(fs.existsSync(downloads) ? downloads : home, 'claude-move.ccm'));
   // Where to download to: an unfinished download (it has its .id file) is offered again so it resumes.
   const defaultReceive = () => {
-    const p = path.join(fs.existsSync(downloads) ? downloads : home, 'claude-move.ccm');
-    return fs.existsSync(p + '.id') ? p : defaultBundle();
+    const dir = fs.existsSync(downloads) ? downloads : home;
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch {}
+    const partial = names.find((n) => /^claude-move(-\d+)?\.ccm\.id$/i.test(n) && names.includes(n.slice(0, -3)));
+    return partial ? path.join(dir, partial.slice(0, -3)) : defaultBundle();
   };
 
   const publicJob = (j) => j && {
@@ -132,11 +135,12 @@ module.exports = function gui(args) {
       const sel = { skip: Array.isArray(b.skip) ? b.skip.map(String) : [], env: Array.isArray(b.env) ? b.env.map(String) : [], includeCredentials: !!b.includeCredentials };
       const selFile = path.join(os.tmpdir(), `ccmove-select-${crypto.randomBytes(6).toString('hex')}.json`);
       fs.writeFileSync(selFile, JSON.stringify(sel));
-      process.once('exit', () => fs.rmSync(selFile, { force: true })); // also when this window is closed mid-pack
+      const dropSel = () => fs.rmSync(selFile, { force: true });
+      process.once('exit', dropSel); // also when this window is closed mid-pack
       const argv = ['pack', out.path, '--select', selFile, ...(b.split ? ['--split', '3900M'] : [])];
       run('pack', argv, {
         passphrase: b.passphrase, info: { out: out.path, split: !!b.split },
-        onDone: (j) => { fs.rmSync(selFile, { force: true }); if (j.code !== 0) removeBundle(out.path); },
+        onDone: (j) => { dropSel(); process.off('exit', dropSel); if (j.code !== 0) removeBundle(out.path); },
       });
       return { ok: true };
     } },

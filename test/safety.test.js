@@ -112,7 +112,7 @@ test('files for a drive this PC lacks are skipped and counted; the rest still re
     file({ a: 'claude', p: 'settings.json' }, '{}')]);
   const free = 'QRSTUVWXYZ'.split('').find((l) => !fs.existsSync(l + ':\\'));
   const r = run(['unpack', bundle, '--home', home, '--appdata', home, '--map', `${root}=${free}:\\proj`]);
-  assert.equal(r.code, 0, r.err);
+  assert.equal(r.code, 2, 'skipped files show in the exit code');
   assert.ok(fs.existsSync(path.join(home, '.claude', 'settings.json')));
   assert.ok(r.events.restored.skipped.some((s) => s.startsWith(`1 files for ${free}:\\`)));
 });
@@ -147,6 +147,8 @@ test('a session started in ~/.claude or ~/.ssh never makes that folder a project
   assert.equal(rejected.length, 2);
   const explicit = resolveRoots(loc, { root: [path.join(home, '.claude', 'projects')], skipRoot: [] }, state);
   assert.deepEqual(explicit.roots, [], '--root cannot point into the Claude folder either');
+  const around = resolveRoots(loc, { root: [base], skipRoot: [] }, state);
+  assert.deepEqual(around.roots, [], '--root on a folder that contains the home folder is refused too');
 });
 
 test('a split bundle opened by its .001 name reads all its parts', () => {

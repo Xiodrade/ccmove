@@ -163,13 +163,26 @@ test('send and receive move a bundle over the network and resume a cut-off downl
     assert.equal(received.size, fs.statSync(whole).size);
     assert.ok(fs.readFileSync(out).equals(fs.readFileSync(whole)));
 
-    // A finished download of an older bundle with the same size is replaced, not kept as "done".
+    assert.ok(!fs.existsSync(out + '.id'), 'a finished download leaves no .id behind');
+
+    // Receiving the same bundle again is already done.
+    const same = run(['receive', `127.0.0.1:${port}`, code, out]);
+    assert.equal(same.code, 0, same.err);
+
+    // An unfinished download of another bundle with the same size starts over.
     fs.writeFileSync(out, Buffer.alloc(fs.statSync(whole).size, 7));
     fs.writeFileSync(out + '.id', 'older-bundle');
     const again = runAsync(['receive', `127.0.0.1:${port}`, code, out]);
     await nextEvent(again, 'received', 60000);
     await new Promise((r) => again.on('close', r));
     assert.ok(fs.readFileSync(out).equals(fs.readFileSync(whole)));
+
+    // Any other file already at the save path is never deleted.
+    const other = path.join(base, 'rx', 'mine.ccm');
+    fs.writeFileSync(other, 'someone else\'s file');
+    const refused = run(['receive', `127.0.0.1:${port}`, code, other]);
+    assert.notEqual(refused.code, 0);
+    assert.equal(fs.readFileSync(other, 'utf8'), 'someone else\'s file');
   } finally {
     child.kill();
   }
