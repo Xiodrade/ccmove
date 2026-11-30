@@ -331,6 +331,8 @@ function saveChecks() {
   sessionStorage.setItem('ccmove-cred', S.leaves.some((l) => l.kind === 'cred' && l.checked) ? '1' : '0');
 }
 const sum = (ls, onlyOn) => ls.reduce((t, l) => t + (!onlyOn || l.checked ? l.size : 0), 0);
+// "4.4 GB of 4.4 GB" reads like a mistake when the left-out part is tiny, so say it plainly.
+const part = (sel, tot) => sel === tot ? fmt(tot) : fmt(sel) === fmt(tot) ? 'just under ' + fmt(tot) : fmt(sel) + ' of ' + fmt(tot);
 const catLeaves = (c) => S.leaves.filter((l) => l.cat === c);
 const selected = () => sum(S.leaves, true);
 
@@ -446,7 +448,7 @@ VIEWS.pick = () => {
     cats.append(el('div', { class: 'cat' + (S.cat === c ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(S.cat === c), onclick: pick,
       onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(); } } },
       box, el('span', { class: 'sw', style: `background:${CAT[c].color}` }),
-      el('div', {}, el('div', { class: 't', text: CAT[c].name }), el('div', { class: 's', text: (sel === tot ? fmt(tot) : `${fmt(sel)} of ${fmt(tot)}`) + `, ${on} of ${ls.length} picked` }))));
+      el('div', {}, el('div', { class: 't', text: CAT[c].name }), el('div', { class: 's', text: (part(sel, tot)) + `, ${on} of ${ls.length} picked` }))));
   }
   cats.append(el('div', { class: 'note' }, `Scanned ${S.scan.files.toLocaleString()} files at ${new Date(S.scan.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. `,
     el('button', { class: 'textbtn', text: 'Scan again', disabled: busy(), onclick: startScan })));
@@ -463,7 +465,7 @@ VIEWS.pick = () => {
       box.indeterminate = on > 0 && on < g.leaves.length;
       const sel = sum(g.leaves, true), tot = sum(g.leaves);
       detail.append(el('label', { class: 'grp-h' }, box, el('span', { class: 'name mono', title: g.title }, g.title, g.sub ? el('span', { class: 'sub', text: g.sub }) : null),
-        el('span', { class: 'size', text: sel === tot ? fmt(tot) : `${fmt(sel)} of ${fmt(tot)}` })));
+        el('span', { class: 'size', text: part(sel, tot) })));
     }
     for (const l of g.leaves) {
       detail.append(el('label', { class: 'item' + (g.title ? '' : ' flat') },
@@ -495,7 +497,7 @@ function renderMeter() {
   const meter = el('div', { class: 'meter', role: 'img', 'aria-label': `Bringing ${fmt(selected())} of ${fmt(sum(S.leaves))}` },
     Object.keys(CAT).map((c) => el('i', { style: `width:${(100 * sum(catLeaves(c), true) / total).toFixed(2)}%;background:${CAT[c].color}`, title: `${CAT[c].name}: ${fmt(sum(catLeaves(c), true))}` })));
   const orph = orphans().length;
-  $('bar-left').replaceChildren(meter, el('div', { class: 'meter-text' }, 'Bringing ', el('b', { text: fmt(selected()) }), ` of ${fmt(sum(S.leaves))}, before compression`,
+  $('bar-left').replaceChildren(meter, el('div', { class: 'meter-text' }, 'Bringing ', el('b', { text: part(selected(), sum(S.leaves)) }), ', before compression',
     orph ? el('span', { class: 'warnline', text: `${plural(orph, 'session folder is', 'session folders are')} missing its project folder` }) : null));
 }
 

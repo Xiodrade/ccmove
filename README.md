@@ -2,12 +2,16 @@
 
 Moves your Claude Code setup to another Windows PC: sessions and memory, settings, skills, plugins, the project folders those sessions point at, and the secrets that live next to them (.env files, ~/.ssh, .NET user-secrets, user environment variables, MCP server config). Everything goes into one bundle encrypted with your passphrase (AES-256-GCM, scrypt).
 
+![Picking what to bring: project folders with sizes, a category list, and a load meter](docs/screenshots/pick-projects.png)
+
 Windows only for now. Requires Node 22.15 or newer on both PCs (for fast zstd compression; Node 24 LTS is a good pick). There are no dependencies: copy this folder over, or put it on the USB stick next to the bundle.
 
-## Getting it onto the other PC
+## Install
+
+Do this on both PCs:
 
 1. Install Node 24 LTS from nodejs.org.
-2. On GitHub, open this repo, click **Code**, then **Download ZIP**, and unzip it anywhere. If you have git, `git clone` works too.
+2. Click **Code**, then **Download ZIP** at the top of this page, and unzip it anywhere. `git clone` works too.
 3. Double-click `ccmove-gui.cmd`.
 
 ## Point-and-click version
@@ -18,6 +22,17 @@ Double-click `ccmove-gui.cmd`, or run `ccmove gui`. Your browser opens a step-by
 - **New PC:** download or pick the bundle, choose what to restore, preview the changes, and restore.
 
 The page only runs on this PC (127.0.0.1) and works only from the link printed in the console window. Keep that window open while you use it.
+
+| | |
+|---|---|
+| ![Start screen asking which PC this is](docs/screenshots/start.png) | ![Sessions grouped by the folder they were started in, with titles and dates](docs/screenshots/pick-sessions.png) |
+| Pick which side you're on. | Sessions are grouped by the folder they worked in. |
+| ![Packing progress with a percentage and time left](docs/screenshots/pack.png) | ![Sharing over the network with the address and code to type on the new PC](docs/screenshots/move.png) |
+| Packing shows real progress. | Share over the network, or copy the file to a USB stick. |
+| ![Restore finished with the next steps listed](docs/screenshots/done.png) | |
+| On the new PC it tells you what's left to do. | |
+
+The screenshots use made-up data.
 
 ## Old PC (command line)
 
@@ -44,7 +59,7 @@ ccmove unpack move.ccm
 claude                               # then /login
 ```
 
-- Folders land at the same paths by default. If your Windows user name is different, that path is remapped automatically. To put a folder somewhere else, use for example `--map "C:\Dev=D:\Dev"`. Session files, project entries and memory paths are rewritten to match.
+- Folders land at the same paths by default. If your Windows user name is different, that path is remapped automatically. To put a folder somewhere else, use for example `--map "C:\Dev=D:\Dev"`. Session files, project entries and memory paths are rewritten to match. Keeping the same paths is the most tested route, so use folder moves only when you need them.
 - Nothing is deleted. Any file that gets replaced is first copied to `~\.ccmove-backup\<time>\`.
 - When this PC's copy of a file is newer, it is kept (`--force` overrides that). `history.jsonl` is merged, not replaced.
 - Existing `.claude.json` settings and login are kept. Only project entries and MCP servers that are missing get added.
