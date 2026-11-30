@@ -103,16 +103,56 @@ test('restore decisions: login, links, same, newer', () => {
   assert.equal(decide(file(5, 1_000_500), meta, NaN, opts), 'write', 'unknown size never counts as the same');
 });
 
-test('a restore onto a missing drive stops before writing anything', async () => {
+test('files for a drive this PC lacks are skipped and counted; the rest still restores', async () => {
   const base = tempDir('drive');
   const home = path.join(base, 'home');
   const bundle = path.join(base, 'b.ccm');
   const root = path.join(base, 'proj');
-  await craft(bundle, [manifest(home, { roots: [root] }), file({ a: 'project', b: root, p: 'x.txt' }, 'x')]);
+  await craft(bundle, [manifest(home, { roots: [root] }), file({ a: 'project', b: root, p: 'x.txt' }, 'x'),
+    file({ a: 'claude', p: 'settings.json' }, '{}')]);
   const free = 'QRSTUVWXYZ'.split('').find((l) => !fs.existsSync(l + ':\\'));
-  const r = run(['unpack', bundle, '--home', home, '--appdata', home, '--map', `${root}=${free}:\\proj`, '--dry-run']);
-  assert.notEqual(r.code, 0);
-  assert.match(r.events.error.message, /doesn't exist on this PC/);
+  const r = run(['unpack', bundle, '--home', home, '--appdata', home, '--map', `${root}=${free}:\\proj`]);
+  assert.equal(r.code, 0, r.err);
+  assert.ok(fs.existsSync(path.join(home, '.claude', 'settings.json')));
+  assert.ok(r.events.restored.skipped.some((s) => s.startsWith(`1 files for ${free}:\\`)));
+});
+
+test('paths right after a JSON \\n or \\t escape are rewritten too', () => {
+  const t = textMapper([['C:\\Users\\alex', 'C:\\Users\\bob']]);
+  const out = t('{"t":"Files:\\nC:\\\\Users\\\\alex\\\\a.js\\tC:/Users/alex/b.js\\r\\nC:\\\\Users\\\\alex"}');
+  assert.equal(out, '{"t":"Files:\\nC:\\\\Users\\\\bob\\\\a.js\\tC:/Users/bob/b.js\\r\\nC:\\\\Users\\\\bob"}');
+  assert.equal(t('"notC:\\\\Users\\\\alex"'), '"notC:\\\\Users\\\\alex"', 'a letter before the path still blocks it');
+});
+
+test('maps between a drive root and a folder keep exactly one separator', () => {
+  const a = [['E:\\', 'D:\\Code']];
+  assert.equal(mapPath('E:\\proj1', a), 'D:\\Code\\proj1');
+  assert.equal(textMapper(a)('"E:\\\\proj1" E:/proj1'), '"D:\\\\Code\\\\proj1" D:/Code/proj1');
+  assert.equal(movedSessionFolder('E--proj1', { encPath: { 'E--proj1': 'E:\\proj1' } }, a), 'D--Code-proj1');
+  const b = [['C:\\Dev', 'E:\\']];
+  assert.equal(mapPath('C:\\Dev\\proj', b), 'E:\\proj');
+  assert.equal(textMapper(b)('"C:\\\\Dev\\\\proj" "C:\\\\Dev" C:/Dev/x C:\\\\Dev2'), '"E:\\\\proj" "E:\\\\" E:/x C:\\\\Dev2');
+  assert.equal(movedSessionFolder('C--Dev-proj', { encPath: { 'C--Dev-proj': 'C:\\Dev\\proj' } }, b), 'E--proj');
+});
+
+test('a session started in ~/.claude or ~/.ssh never makes that folder a project', () => {
+  const { resolveRoots } = require('../lib/discover');
+  const base = tempDir('roots');
+  const home = path.join(base, 'home');
+  for (const d of ['.claude/projects', '.ssh', 'work']) fs.mkdirSync(path.join(home, d), { recursive: true });
+  const loc = { home, claude: path.join(home, '.claude'), appdata: path.join(home, 'AppData', 'Roaming'), claudeJson: path.join(home, '.claude.json') };
+  const state = { json: null, encPath: { a: path.join(home, '.claude'), b: path.join(home, '.ssh') } };
+  const { roots, rejected } = resolveRoots(loc, { root: [], skipRoot: [] }, state);
+  assert.deepEqual(roots, []);
+  assert.equal(rejected.length, 2);
+  const explicit = resolveRoots(loc, { root: [path.join(home, '.claude', 'projects')], skipRoot: [] }, state);
+  assert.deepEqual(explicit.roots, [], '--root cannot point into the Claude folder either');
+});
+
+test('a split bundle opened by its .001 name reads all its parts', () => {
+  const { baseName } = require('../lib/bundle');
+  assert.equal(baseName('E:\\claude-move.ccm.001'), 'E:\\claude-move.ccm');
+  assert.equal(baseName('E:\\claude-move.ccm'), 'E:\\claude-move.ccm');
 });
 
 test('sessions continued on the new PC are kept; settings are replaced with a backup', async () => {

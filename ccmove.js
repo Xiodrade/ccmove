@@ -11,7 +11,7 @@ const { makeUI } = require('./lib/ui');
 
 // Every option the CLI accepts. Anything else is an error, so a typo can't swallow the next argument.
 const FLAGS = new Set(['dry-run', 'include-credentials', 'no-projects', 'no-secrets', 'no-claude', 'no-env',
-  'force', 'apply-env', 'events', 'no-open', 'help']);
+  'force', 'apply-env', 'events', 'parent-pipe', 'no-open', 'help']);
 const VALUES = new Set(['split', 'select', 'port', 'home', 'appdata', 'claude-dir', 'url-file']);
 const LISTS = new Set(['map', 'root', 'skip-root', 'exclude']);
 
@@ -62,6 +62,7 @@ other options
   --events           machine-readable progress (one JSON object per line), used by the GUI
   --url-file FILE    gui: also write the page's address to FILE (for scripts and tests)
   --no-open          gui: don't open the browser
+  --parent-pipe      with --events: stop and clean up when the program that started ccmove closes its pipe
 `;
 
 const COMMANDS = {
@@ -87,11 +88,18 @@ async function main(ui) {
 
 const ui = makeUI(process.argv.includes('--events'));
 const stop = () => { ui.interrupted(); process.exit(130); };
-process.on('SIGINT', stop);
-// The GUI asks a command to stop by writing "cancel" to its stdin. unref() keeps the listener
-// from holding the process open once the command is done.
+// Ctrl+C, Ctrl+Break and closing the console window all clean up half-written files first.
+for (const sig of ['SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(sig, stop);
+// The GUI asks a command to stop by writing "cancel" to its stdin, and with --parent-pipe the command
+// also stops when that pipe closes (the GUI's window went away). unref() keeps the listener from
+// holding the process open once the command is done.
 if (ui.events && !process.stdin.isTTY) {
   process.stdin.on('data', (d) => { if (String(d).includes('cancel')) stop(); });
+  if (process.argv.includes('--parent-pipe')) {
+    process.stdin.on('end', stop);
+    // Once the parent is gone, writing progress fails with EPIPE; that must clean up too, not crash.
+    for (const s of [process.stdout, process.stderr]) s.on('error', stop);
+  }
   process.stdin.on('error', () => {});
   if (process.stdin.unref) process.stdin.unref();
 }

@@ -350,6 +350,14 @@ function buildLeaves(s) {
   ]);
   S.leaves = leaves; S.groups = groups;
 }
+// Category and group boxes never touch the Claude login: it changes only when its own box is clicked.
+const bulk = (ls) => ls.filter((l) => l.kind !== 'cred');
+function setAll(ls, on) { for (const l of bulk(ls)) l.checked = on; }
+function boxState(box, ls) {
+  const b = bulk(ls), on = b.filter((l) => l.checked).length;
+  box.checked = b.length > 0 && on === b.length;
+  box.indeterminate = on > 0 && on < b.length;
+}
 function saveChecks() {
   sessionStorage.setItem('ccmove-off', JSON.stringify(S.leaves.filter((l) => !l.checked && l.kind !== 'cred').map((l) => l.key)));
   sessionStorage.setItem('ccmove-cred', S.leaves.some((l) => l.kind === 'cred' && l.checked) ? '1' : '0');
@@ -462,9 +470,9 @@ VIEWS.pick = () => {
   for (const c of Object.keys(CAT)) {
     const ls = catLeaves(c); if (!ls.length) continue;
     const on = ls.filter((l) => l.checked).length;
-    const box = el('input', { type: 'checkbox', 'data-k': 'cat|' + c, 'aria-label': 'Bring all ' + CAT[c].name, checked: on === ls.length, onclick: (e) => e.stopPropagation(),
-      onchange: (e) => { for (const l of ls) l.checked = e.target.checked; changed(); } });
-    box.indeterminate = on > 0 && on < ls.length;
+    const box = el('input', { type: 'checkbox', 'data-k': 'cat|' + c, 'aria-label': 'Bring all ' + CAT[c].name, onclick: (e) => e.stopPropagation(),
+      onchange: (e) => { setAll(ls, e.target.checked); changed(); } });
+    boxState(box, ls);
     const sel = sum(ls, true), tot = sum(ls);
     const pick = () => { S.cat = c; render(); };
     add(cats, el('div', { class: 'cat' + (S.cat === c ? ' on' : ''), role: 'button', tabindex: '0', 'aria-pressed': String(S.cat === c), onclick: pick,
@@ -482,9 +490,8 @@ VIEWS.pick = () => {
   }
   for (const g of S.groups.filter((g) => g.cat === S.cat)) {
     if (g.title) {
-      const on = g.leaves.filter((l) => l.checked).length;
-      const box = el('input', { type: 'checkbox', 'data-k': 'grp|' + g.cat + '|' + g.title, checked: on === g.leaves.length, onchange: (e) => { for (const l of g.leaves) l.checked = e.target.checked; changed(); } });
-      box.indeterminate = on > 0 && on < g.leaves.length;
+      const box = el('input', { type: 'checkbox', 'data-k': 'grp|' + g.cat + '|' + g.title, onchange: (e) => { setAll(g.leaves, e.target.checked); changed(); } });
+      boxState(box, g.leaves);
       const sel = sum(g.leaves, true), tot = sum(g.leaves);
       add(detail, el('label', { class: 'grp-h' }, box, el('span', { class: 'name mono', title: g.title }, g.title, g.sub ? el('span', { class: 'sub', text: g.sub }) : null),
         el('span', { class: 'size', text: part(sel, tot) })));
@@ -700,7 +707,7 @@ VIEWS.what = () => {
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: S.form.unEnv, onchange: (e) => { S.form.unEnv = e.target.checked; } }),
       el('span', {}, "Set the environment variables this PC doesn't have yet", el('small', { text: 'Things like JAVA_HOME. Ones that already exist here stay as they are.' }))),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: S.form.unForce, onchange: (e) => { S.form.unForce = e.target.checked; } }),
-      el('span', {}, 'Replace project files even when this PC has a newer copy', el('small', { text: 'Leave this off unless you know the copies here are out of date.' }))),
+      el('span', {}, 'Replace files even when this PC has a newer copy', el('small', { text: 'This covers project files, Claude sessions and secrets like SSH keys. Leave it off if you kept working on this PC. Replaced files are copied to .ccmove-backup in your user folder first.' }))),
     el('h3', { class: 'sub', text: 'Put folders somewhere else' }),
     el('p', { class: 'hint', style: 'margin:0;max-width:72ch', text: "Optional. Leave it empty and everything lands where it was on the old PC, which is the safest choice. A different Windows user name is handled for you." }),
     maps, el('button', { class: 'textbtn', style: 'margin-top:12px', text: 'Add a folder move', onclick: () => { S.form.maps.push({ from: '', to: '' }); render(); } }));
@@ -732,6 +739,7 @@ VIEWS.restore = () => {
     const facts = r && [
       r.written ? `${plural(r.written, 'file', 'files')} ${pre ? 'would be' : r.written === 1 ? 'was' : 'were'} added or updated.` : pre ? 'Nothing would be added or updated.' : 'Nothing needed adding or updating.',
       r.same ? `${plural(r.same, 'file is', 'files are')} already the same here.` : '',
+      ...(r.missingDrives || []).map((m) => `${plural(m.files, 'file', 'files')} for ${m.drive} ${pre ? 'would be' : m.files === 1 ? 'was' : 'were'} skipped because this PC has no ${m.drive.slice(0, 2)} drive. Go back and add a folder move to put them somewhere else.`),
       r.keptNewer ? `${plural(r.keptNewer, 'file', 'files')} ${pre ? 'would be' : r.keptNewer === 1 ? 'was' : 'were'} left alone because this PC has a newer copy. Show details lists them.` : '',
     ].filter(Boolean).join(' ');
     if (pre) head(ok ? "Here's what would change" : 'The preview stopped', ok ? 'Nothing was changed yet. Restore when it looks right.' : '');
@@ -744,7 +752,12 @@ VIEWS.restore = () => {
         el('ul', {}, r.failedFiles.slice(0, 10).map((f) => el('li', { class: 'mono', text: f })))) : null,
       r && r.nextSteps.length ? el('div', { class: 'result plain' }, el('h2', { text: 'What to do next' }), el('ul', {}, r.nextSteps.map((n) => el('li', { text: n })))) : null,
       logDetails(j.lines));
-    if (ok && !pre) { barButtons(el('button', { class: 'btn', text: 'Close ccmove', onclick: quit })); return; }
+    if (ok && !pre) {
+      // Files that couldn't be written can be retried once whatever held them is closed.
+      barButtons(r.failed ? el('button', { class: 'btn quiet', text: 'Restore again', onclick: () => { S.dismissed.add(j.id); render(); } }) : null,
+        el('button', { class: 'btn', text: 'Close ccmove', onclick: quit }));
+      return;
+    }
     if (ok && !S.form.unPass) add(b, field('Passphrase', el('div', { class: 'row' }, textInput('unPass', { type: 'password', class: 'grow', aria: 'Passphrase' }))));
     if (ok) add(b, msgBox('restore'));
     barButtons(el('button', { class: 'btn quiet', text: 'Back', onclick: () => { S.dismissed.add(j.id); render(); } }),
@@ -780,7 +793,8 @@ async function poll() {
   if (!S.defaults) {
     S.defaults = st.defaults;
     $('hostline').textContent = 'Running on ' + st.defaults.host;
-    S.form.out = S.form.rxOut = st.defaults.bundle;
+    S.form.out = st.defaults.bundle;
+    S.form.rxOut = st.defaults.receiveTo || st.defaults.bundle;
     // After a reload, land on the step of the running or last finished job, with the steps before it done.
     const kind = st.job && JOBS[st.job.kind] && (st.job.running || st.job.kind !== 'scan') ? JOBS[st.job.kind] : null;
     if (kind) {
@@ -808,7 +822,7 @@ setInterval(poll, 900);
 
 $('switch-side').onclick = async () => {
   if (busy() && S.job.kind !== 'scan') return;
-  if (busy()) { await api('cancel', {}); S.job = null; } // a scan is only needed on the old PC side
+  if (busy()) { await api('cancel', {}); S.job = null; S.scanRequested = false; } // a scan is only needed on the old PC side
   setMode(S.mode === 'old' ? 'new' : 'old');
 };
 async function quit() {

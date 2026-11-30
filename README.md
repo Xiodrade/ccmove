@@ -63,7 +63,8 @@ claude                               # then /login
 - Nothing is deleted. Any file that gets replaced is first copied to `~\.ccmove-backup\<time>\`.
 - When this PC's copy of a project file, secret, or Claude session is newer, it is kept (`--force` overrides that). Claude's own settings and plugins come from the bundle, and this PC's versions are backed up first. `history.jsonl` is merged, not replaced.
 - Existing `.claude.json` settings and login are kept. Only project entries and MCP servers that are missing get added.
-- `--apply-env` sets the bundle's user environment variables that are missing here (for example JAVA_HOME and ANDROID_HOME).
+- `--apply-env` sets the bundle's user environment variables that are missing here (for example JAVA_HOME and ANDROID_HOME), keeping `%VAR%` values expandable.
+- Folders headed for a drive this PC doesn't have are skipped and counted, and everything else still restores. Run it again with `--map` to put them somewhere else.
 - If a few files can't be written (another program has them open), the restore finishes, lists them, and running it again retries only those.
 - Only restore bundles you made yourself. A bundle decides where its project folders go, the same way a zip file does.
 
@@ -72,6 +73,7 @@ claude                               # then /login
 - `node_modules`, .NET `bin`/`obj`, `.vite`, `.venv` and caches. Reinstall or rebuild these.
 - Symlinks and junctions. They are listed so you can recreate them.
 - OneDrive folders, which sync on their own.
+- A session that ran inside `~\.claude`, `~\.ssh` or another secrets folder doesn't turn that folder into a project. Those folders move by their own rules.
 - Your Claude login. Use `/login` instead; `--include-credentials` exists but can sign out one of the PCs.
 - Machine-only Claude state: daemon, session-env, shell snapshots, telemetry.
 - Windows Credential Manager, DPAPI and keyring logins: git credential manager, gh, az, Docker. Sign in again for these.

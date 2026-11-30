@@ -48,6 +48,11 @@ module.exports = function gui(args) {
   }
   const downloads = path.join(home, 'Downloads');
   const defaultBundle = () => freeName(path.join(fs.existsSync(downloads) ? downloads : home, 'claude-move.ccm'));
+  // Where to download to: an unfinished download (it has its .id file) is offered again so it resumes.
+  const defaultReceive = () => {
+    const p = path.join(fs.existsSync(downloads) ? downloads : home, 'claude-move.ccm');
+    return fs.existsSync(p + '.id') ? p : defaultBundle();
+  };
 
   const publicJob = (j) => j && {
     id: j.id, kind: j.kind, running: j.running, code: j.code, error: j.error, cancelled: !!j.cancelled, events: j.events, peers: j.peers.slice(-20),
@@ -59,7 +64,10 @@ module.exports = function gui(args) {
     delete env.CCMOVE_PASSPHRASE;
     if (passphrase) env.CCMOVE_PASSPHRASE = passphrase; // only in the child's environment, never on its command line
     // stdin stays open so Cancel can ask the command to stop and clean up (see ccmove.js).
-    const child = spawn(process.execPath, [CLI, ...argv, ...passOn, '--events'], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    // detached: on Windows, Node kills the processes it starts the moment it exits, with no chance
+    // to clean up. Detached, the command outlives this window for the second it needs: it sees the
+    // pipe close (--parent-pipe), removes its half-written files and exits.
+    const child = spawn(process.execPath, [CLI, ...argv, ...passOn, '--events', '--parent-pipe'], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: true });
     const j = {
       id: crypto.randomBytes(4).toString('hex'), kind, running: true, code: null, error: null, cancelled: false,
       events: {}, peers: [], lines: [], started: Date.now(), info: info || {}, child,
@@ -124,6 +132,7 @@ module.exports = function gui(args) {
       const sel = { skip: Array.isArray(b.skip) ? b.skip.map(String) : [], env: Array.isArray(b.env) ? b.env.map(String) : [], includeCredentials: !!b.includeCredentials };
       const selFile = path.join(os.tmpdir(), `ccmove-select-${crypto.randomBytes(6).toString('hex')}.json`);
       fs.writeFileSync(selFile, JSON.stringify(sel));
+      process.once('exit', () => fs.rmSync(selFile, { force: true })); // also when this window is closed mid-pack
       const argv = ['pack', out.path, '--select', selFile, ...(b.split ? ['--split', '3900M'] : [])];
       run('pack', argv, {
         passphrase: b.passphrase, info: { out: out.path, split: !!b.split },
@@ -202,7 +211,7 @@ module.exports = function gui(args) {
       if (req.method === 'GET' && u.pathname === '/api/state') {
         const have = Number(u.searchParams.get('scanAt') || 0);
         return send(200, { job: publicJob(job), scan: lastScan && lastScan.at !== have ? lastScan : null, scanAt: lastScan ? lastScan.at : 0,
-          defaults: { bundle: defaultBundle(), home, host: os.hostname(), minPassphrase: MIN_PASSPHRASE } });
+          defaults: { bundle: defaultBundle(), receiveTo: defaultReceive(), home, host: os.hostname(), minPassphrase: MIN_PASSPHRASE } });
       }
       if (req.method !== 'POST' || !u.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
       const action = Object.prototype.hasOwnProperty.call(actions, u.pathname.slice(5)) ? actions[u.pathname.slice(5)] : null;
@@ -244,7 +253,8 @@ if ($env:CCM_INIT) {
   if ($dir -and (Test-Path $dir)) { $d.InitialDirectory = $dir }
   $d.FileName = Split-Path -Leaf $env:CCM_INIT
 }
-if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.FileName) }
+# Base64 of the UTF-8 bytes, so non-ASCII folder names survive the console's code page.
+if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))) }
 `;
     const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-STA', '-Command', ps],
       { env: { ...process.env, CCM_KIND: kind, CCM_INIT: initial }, windowsHide: true });
@@ -254,7 +264,7 @@ if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.Write($d.FileName) }
     child.on('error', failed);
     child.on('close', (code) => {
       if (code !== 0) return failed();
-      const p = out.trim();
+      const p = Buffer.from(out.trim(), 'base64').toString('utf8');
       resolve({ path: (kind === 'open' ? p.replace(/\.001$/i, '') : p) || null });
     });
   });

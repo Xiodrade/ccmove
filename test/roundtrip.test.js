@@ -40,6 +40,16 @@ test('pack writes split parts and counts the junction it skipped', () => {
   if (src.junction) assert.equal(r.events.packed.links, 1);
 });
 
+test('pack skips only its own bundle, not files whose names start the same way', () => {
+  const root = path.join(base, 'own');
+  for (const f of ['a.txt', 'bundlex.md', 'bundle-notes/n.txt', 'bundle.ccm.old']) write(path.join(root, f), 'keep');
+  const emptyHome = path.join(base, 'own-home');
+  fs.mkdirSync(emptyHome, { recursive: true });
+  const r = run(['pack', path.join(root, 'bundle'), '--home', emptyHome, '--appdata', emptyHome, '--root', root, '--no-env', '--no-secrets', '--no-claude']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.events.packed.files, 4);
+});
+
 test('verify accepts the bundle and rejects a wrong passphrase', () => {
   const ok = run(['verify', bundle]);
   assert.equal(ok.code, 0, ok.err);
@@ -151,6 +161,14 @@ test('send and receive move a bundle over the network and resume a cut-off downl
     const received = await nextEvent(rx, 'received', 60000);
     await new Promise((r) => rx.on('close', r));
     assert.equal(received.size, fs.statSync(whole).size);
+    assert.ok(fs.readFileSync(out).equals(fs.readFileSync(whole)));
+
+    // A finished download of an older bundle with the same size is replaced, not kept as "done".
+    fs.writeFileSync(out, Buffer.alloc(fs.statSync(whole).size, 7));
+    fs.writeFileSync(out + '.id', 'older-bundle');
+    const again = runAsync(['receive', `127.0.0.1:${port}`, code, out]);
+    await nextEvent(again, 'received', 60000);
+    await new Promise((r) => again.on('close', r));
     assert.ok(fs.readFileSync(out).equals(fs.readFileSync(whole)));
   } finally {
     child.kill();
