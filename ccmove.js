@@ -60,6 +60,8 @@ unpack options
 other options
   --home DIR, --appdata DIR, --claude-dir DIR   use another user profile instead of yours
   --events           machine-readable progress (one JSON object per line), used by the GUI
+  --url-file FILE    gui: also write the page's address to FILE (for scripts and tests)
+  --no-open          gui: don't open the browser
 `;
 
 const COMMANDS = {
