@@ -214,6 +214,23 @@ test('sessions continued on the new PC are kept; settings are replaced with a ba
   assert.equal(r.events.restored.backups, 1);
 });
 
+test('history merge adds only new lines, with no blank line, to a normal file and to an empty one', async () => {
+  const base = tempDir('history');
+  const bundle = path.join(base, 'b.ccm');
+  const cases = { normal: ['mine\nshared\n', 'mine\nshared\nnew\n'], empty: ['', 'shared\nnew\n'] };
+  for (const [name, [before, after]] of Object.entries(cases)) {
+    const home = path.join(base, name);
+    await craft(bundle, [manifest(home), file({ a: 'claude', p: 'history.jsonl' }, 'shared\nnew\n')]);
+    write(path.join(home, '.claude', 'history.jsonl'), before);
+    const dry = run(['unpack', bundle, '--home', home, '--appdata', home, '--dry-run']);
+    assert.equal(dry.code, 0, dry.err);
+    assert.equal(fs.readFileSync(path.join(home, '.claude', 'history.jsonl'), 'utf8'), before, 'a dry run writes nothing');
+    const r = run(['unpack', bundle, '--home', home, '--appdata', home]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(fs.readFileSync(path.join(home, '.claude', 'history.jsonl'), 'utf8'), after);
+  }
+});
+
 test('receive only uses a plain .ccm name from the other PC, never its folders', async () => {
   const base = tempDir('rx');
   for (const [name, expect] of [['..\\..\\escaped.ccm', 'escaped.ccm'], ['ccmove.js', 'claude-move.ccm'], ['..', 'claude-move.ccm']]) {

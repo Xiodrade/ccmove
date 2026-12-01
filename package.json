@@ -1,6 +1,6 @@
 {
   "name": "ccmove",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Move Claude Code sessions, project folders and secrets to another Windows PC",
   "license": "MIT",
   "private": true,
