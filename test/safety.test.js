@@ -12,6 +12,19 @@ const { VERSION, newHeader, deriveKey, Encryptor } = require('../lib/frames');
 const { record, fileRecord } = require('../lib/bundle');
 const { mapPath, textMapper, movedSessionFolder, destination } = require('../lib/remap');
 const { decide } = require('../lib/unpack');
+const { writeFully } = require('../lib/util');
+
+test('a write that takes only part of a buffer is finished, and one that takes nothing fails', async () => {
+  const got = [];
+  const slow = { write: async (b, off, len) => { const n = Math.min(3, len); got.push(Buffer.from(b.subarray(off, off + n))); return { bytesWritten: n }; } };
+  const data = Buffer.from('0123456789');
+  await writeFully(slow, data);
+  assert.equal(Buffer.concat(got).toString(), '0123456789');
+  got.length = 0;
+  await writeFully(slow, data, 2, 5);
+  assert.equal(Buffer.concat(got).toString(), '23456');
+  await assert.rejects(writeFully({ write: async () => ({ bytesWritten: 0 }) }, data), /could not write/);
+});
 
 // Writes a bundle from raw records, the way a hostile or buggy packer could.
 async function craft(file, records, hdr = newHeader()) {
