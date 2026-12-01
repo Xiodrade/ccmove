@@ -68,7 +68,7 @@ function makeSource(base) {
   write(path.join(sessDir, 'memory', 'MEMORY.md'), 'memory notes\n');
   write(path.join(home, '.claude', 'settings.json'), '{"src":1}');
   write(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), '{"plugins":"src"}');
-  write(path.join(home, '.claude', 'history.jsonl'), '{"display":"from old pc"}\n');
+  write(path.join(home, '.claude', 'history.jsonl'), '{"display":"on both"}\n{"display":"from old pc"}\n');
   write(path.join(home, '.claude', '.credentials.json'), 'old-pc-login');
   write(path.join(home, '.claude.json'), JSON.stringify({ projects: { [proj]: {} }, mcpServers: { m1: { command: 'x' } } }));
 

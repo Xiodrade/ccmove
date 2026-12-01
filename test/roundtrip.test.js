@@ -22,7 +22,7 @@ before(() => {
   };
   // The new PC already has its own login, history, MCP setup, and newer settings.
   write(path.join(dst.home, '.claude', '.credentials.json'), 'new-pc-login');
-  write(path.join(dst.home, '.claude', 'history.jsonl'), '{"display":"from new pc"}\n');
+  write(path.join(dst.home, '.claude', 'history.jsonl'), '{"display":"from new pc"}\n{"display":"on both"}'); // no newline at the end
   write(path.join(dst.home, '.claude.json'), JSON.stringify({ projects: {}, oauthAccount: { me: 2 }, mcpServers: { m1: { command: 'keep' } } }));
   write(path.join(dst.home, '.claude', 'settings.json'), '{"fresh":1}');
   const later = new Date(Date.now() + 3600e3);
@@ -98,7 +98,8 @@ test('git repos still work after the move', { skip: spawnSync('git', ['--version
 test('Claude data: login kept, history merged, .claude.json merged, settings replaced with a backup', () => {
   const c = path.join(dst.home, '.claude');
   assert.equal(fs.readFileSync(path.join(c, '.credentials.json'), 'utf8'), 'new-pc-login');
-  assert.equal(fs.readFileSync(path.join(c, 'history.jsonl'), 'utf8').trim().split('\n').length, 2);
+  // This PC's lines first and untouched, then only the bundle's new line; the shared line is not repeated.
+  assert.equal(fs.readFileSync(path.join(c, 'history.jsonl'), 'utf8'), '{"display":"from new pc"}\n{"display":"on both"}\n{"display":"from old pc"}\n');
   const cj = JSON.parse(fs.readFileSync(path.join(dst.home, '.claude.json'), 'utf8'));
   assert.deepEqual(cj.oauthAccount, { me: 2 });
   assert.equal(cj.mcpServers.m1.command, 'keep');
