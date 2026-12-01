@@ -88,9 +88,9 @@ claude                               # then /login
 
 ### One-file exe
 
-`npm run build:exe` packs everything into `dist/ccmove.exe` (it needs [Bun](https://bun.sh) installed; the result is about 115 MB). The exe runs on a PC with no Node: double-click it for the point-and-click version, or run `ccmove.exe pack ...` like the commands above. Its bundles and Node's are the same format.
+`npm run build:exe` packs everything into `dist/ccmove.exe` (about 115 MB). It fetches a pinned version of [Bun](https://bun.sh) through npx to do it, and builds the exe so that it ignores any `.env` or `bunfig.toml` in the folder it is run from. The exe runs on a PC with no Node: double-click it for the point-and-click version, or run `ccmove.exe pack ...` like the commands above. Its bundles and Node's are the same format.
 
-`CCMOVE_EXE=dist/ccmove.exe npm test` runs the same tests against the exe.
+`CCMOVE_EXE=dist/ccmove.exe npm test` runs the end-to-end tests (pack, verify, restore, send, receive, the GUI server) against the exe. Tests that call the code in `lib/` directly still run in Node.
 
 ## Note
 

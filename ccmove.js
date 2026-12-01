@@ -77,7 +77,7 @@ const COMMANDS = {
 
 // The only place that decides the exit code: 0 done, 1 failed, 2 done but some files couldn't be written, 130 interrupted.
 async function main(ui) {
-  if (typeof zlib.zstdCompress !== 'function') throw new CcmoveError(`ccmove needs Node 22.15 or newer, and this is ${process.version}. Install the current LTS from nodejs.org`);
+  if (typeof zlib.zstdCompress !== 'function') throw new CcmoveError(globalThis.CCMOVE_PAGE ? 'This ccmove.exe was built without zstd support. Get a current copy.' : `ccmove needs Node 22.15 or newer, and this is ${process.version}. Install the current LTS from nodejs.org`);
   const args = parseArgs(process.argv.slice(2));
   const cmd = args._[0];
   if (!cmd || args.help) return ui.say(HELP);
