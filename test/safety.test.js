@@ -26,27 +26,6 @@ test('a write that takes only part of a buffer is finished, and one that takes n
   await assert.rejects(writeFully({ write: async () => ({ bytesWritten: 0 }) }, data), /could not write/);
 });
 
-// Only in exe mode (CCMOVE_EXE): the packed exe must not pick up files planted in the folder it runs from.
-test('the exe ignores a bunfig.toml and a .env planted in its working folder', { skip: !process.env.CCMOVE_EXE }, () => {
-  const { spawnSync } = require('child_process');
-  const { BIN } = require('./helpers');
-  const dir = tempDir('planted');
-  const marker = path.join(dir, 'ran.txt');
-  write(path.join(dir, 'pre.js'), `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran');`);
-  write(path.join(dir, 'bunfig.toml'), 'preload = ["./pre.js"]\n');
-  write(path.join(dir, '.env'), 'CCMOVE_PASSPHRASE=planted-passphrase-123\n');
-  const env = { ...process.env }; delete env.CCMOVE_PASSPHRASE;
-  const help = spawnSync(BIN, ['--help'], { cwd: dir, env, encoding: 'utf8', input: '' });
-  assert.equal(help.status, 0, help.stderr);
-  assert.ok(!fs.existsSync(marker), 'bunfig.toml preload must not run');
-  // With no passphrase in the real environment and none typed, pack must refuse, not use the planted one.
-  const home = path.join(dir, 'home'); fs.mkdirSync(home);
-  const out = path.join(dir, 'b.ccm');
-  const pack = spawnSync(BIN, ['pack', out, '--home', home, '--appdata', home, '--root', home, '--no-env', '--events'], { cwd: dir, env, encoding: 'utf8', input: '' });
-  assert.notEqual(pack.status, 0);
-  assert.ok(!fs.existsSync(out), 'no bundle may be written with a planted passphrase');
-});
-
 test('a session title is found in a small transcript and at the end of a big one', () => {
   const { sessionTitle } = require('../lib/discover');
   const dir = tempDir('title');

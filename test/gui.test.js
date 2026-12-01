@@ -7,14 +7,14 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
-const { BIN, SELF, tempDir } = require('./helpers');
+const { CLI, tempDir } = require('./helpers');
 
 let child, port, token, base;
 
 before(async () => {
   base = tempDir('gui');
   const urlFile = path.join(base, 'url.txt');
-  child = spawn(BIN, [...SELF, 'gui', '--no-open', '--url-file', urlFile, '--home', base, '--appdata', base], { stdio: 'ignore' });
+  child = spawn(process.execPath, [CLI, 'gui', '--no-open', '--url-file', urlFile, '--home', base, '--appdata', base], { stdio: 'ignore' });
   for (let i = 0; i < 100 && !fs.existsSync(urlFile); i++) await new Promise((r) => setTimeout(r, 100));
   const url = new URL(fs.readFileSync(urlFile, 'utf8'));
   port = Number(url.port); token = url.searchParams.get('t');

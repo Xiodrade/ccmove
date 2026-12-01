@@ -6,8 +6,5 @@
   "private": true,
   "bin": { "ccmove": "ccmove.js" },
   "engines": { "node": ">=22.15" },
-  "scripts": {
-    "test": "node --test test/*.test.js",
-    "build:exe": "npx --yes bun@1.4.5 build --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --windows-title ccmove --windows-description \"Move Claude Code sessions, projects and secrets to another PC\" --windows-version 1.0.0.0 --windows-copyright Xiodrade --outfile dist/ccmove.exe exe-entry.mjs"
-  }
+  "scripts": { "test": "node --test test/*.test.js" }
 }
