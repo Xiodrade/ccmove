@@ -26,6 +26,18 @@ test('a write that takes only part of a buffer is finished, and one that takes n
   await assert.rejects(writeFully({ write: async () => ({ bytesWritten: 0 }) }, data), /could not write/);
 });
 
+test('only a frame that is packed data throughout skips compression', () => {
+  const { looksPacked } = require('../lib/frames');
+  const packed = require('crypto').randomBytes(4 << 20);
+  const text = Buffer.from('a line of ordinary text\n'.repeat(200000));
+  assert.equal(looksPacked(packed), true);
+  assert.equal(looksPacked(text), false);
+  // A stretch of text in the middle of packed data is worth compressing the frame for.
+  const mixed = Buffer.from(packed); text.copy(mixed, 1 << 20, 0, 1 << 20);
+  assert.equal(looksPacked(mixed), false);
+  assert.equal(looksPacked(packed.subarray(0, 100000)), false); // small frames are just compressed
+});
+
 test('a session title is found in a small transcript and at the end of a big one', () => {
   const { sessionTitle } = require('../lib/discover');
   const dir = tempDir('title');
