@@ -86,6 +86,12 @@ claude                               # then /login
 - The bundle: `frames.js` (encryption and compression) and `bundle.js` (the records inside).
 - Shared: `discover.js` (where things live on a PC), `walk.js` (which files to pack), `remap.js` (moving folders), `ui.js` (sentences for people, events for the GUI), `util.js`.
 
+### One-file exe
+
+`npm run build:exe` packs everything into `dist/ccmove.exe` (it needs [Bun](https://bun.sh) installed; the result is about 115 MB). The exe runs on a PC with no Node: double-click it for the point-and-click version, or run `ccmove.exe pack ...` like the commands above. Its bundles and Node's are the same format.
+
+`CCMOVE_EXE=dist/ccmove.exe npm test` runs the same tests against the exe.
+
 ## Note
 
 ccmove is an independent tool. It isn't made by, endorsed by, or affiliated with Anthropic. It reads and writes the files Claude Code keeps on disk, and those can change between Claude Code versions.

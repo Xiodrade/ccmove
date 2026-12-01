@@ -14,6 +14,9 @@ const { bundleExists, removeBundle } = require('./lib/bundle');
 
 const CLI = path.join(__dirname, 'ccmove.js');
 const PAGE = path.join(__dirname, 'gui.html');
+// Packed as one .exe, exe-entry.mjs sets CCMOVE_PAGE: then the exe itself is the CLI and the page is built in.
+const SELF = globalThis.CCMOVE_PAGE ? [] : [CLI];
+const page = () => globalThis.CCMOVE_PAGE || fs.readFileSync(PAGE, 'utf8');
 const MAX_LINES = 3000;
 
 // Splits a stream into lines and calls onLine for each complete one.
@@ -70,7 +73,7 @@ module.exports = function gui(args) {
     // detached: on Windows, Node kills the processes it starts the moment it exits, with no chance
     // to clean up. Detached, the command outlives this window for the second it needs: it sees the
     // pipe close (--parent-pipe), removes its half-written files and exits.
-    const child = spawn(process.execPath, [CLI, ...argv, ...passOn, '--events', '--parent-pipe'], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: true });
+    const child = spawn(process.execPath, [...SELF, ...argv, ...passOn, '--events', '--parent-pipe'], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: true });
     const j = {
       id: crypto.randomBytes(4).toString('hex'), kind, running: true, code: null, error: null, cancelled: false,
       events: {}, peers: [], lines: [], started: Date.now(), info: info || {}, child,
@@ -211,7 +214,7 @@ module.exports = function gui(args) {
       const given = Buffer.from(String((req.method === 'GET' && u.pathname === '/' ? u.searchParams.get('t') : req.headers['x-ccmove-token']) || ''));
       if (given.length !== token.length || !crypto.timingSafeEqual(given, Buffer.from(token))) return send(403, { error: 'This page needs the link printed when ccmove gui started.' });
 
-      if (req.method === 'GET' && u.pathname === '/') return send(200, fs.readFileSync(PAGE, 'utf8'), 'text/html');
+      if (req.method === 'GET' && u.pathname === '/') return send(200, page(), 'text/html');
       if (req.method === 'GET' && u.pathname === '/api/state') {
         const have = Number(u.searchParams.get('scanAt') || 0);
         return send(200, { job: publicJob(job), scan: lastScan && lastScan.at !== have ? lastScan : null, scanAt: lastScan ? lastScan.at : 0,

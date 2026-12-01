@@ -9,6 +9,10 @@ const crypto = require('crypto');
 const { spawnSync, spawn } = require('child_process');
 
 const CLI = path.join(__dirname, '..', 'ccmove.js');
+// CCMOVE_EXE=<path to ccmove.exe> runs the same tests against the packed exe instead of node ccmove.js.
+const EXE = process.env.CCMOVE_EXE ? path.resolve(process.env.CCMOVE_EXE) : null;
+const BIN = EXE || process.execPath;
+const SELF = EXE ? [] : [CLI];
 const PASS = 'correct-horse-battery';
 
 function tempDir(name) {
@@ -18,7 +22,7 @@ function tempDir(name) {
 // Runs the CLI with --events and returns { code, events, err }: events keyed by type (the last of each),
 // plus all of them in order as events.all. Tests read facts from events, not from English sentences.
 function run(args, opts = {}) {
-  const r = spawnSync(process.execPath, [CLI, ...args, '--events'], {
+  const r = spawnSync(BIN, [...SELF, ...args, '--events'], {
     encoding: 'utf8', cwd: opts.cwd, input: '',
     env: { ...process.env, CCMOVE_PASSPHRASE: opts.pass ?? PASS },
     timeout: opts.timeout || 120000,
@@ -30,7 +34,7 @@ function run(args, opts = {}) {
 }
 
 function runAsync(args, opts = {}) {
-  return spawn(process.execPath, [CLI, ...args, '--events'], { cwd: opts.cwd, env: { ...process.env, CCMOVE_PASSPHRASE: PASS } });
+  return spawn(BIN, [...SELF, ...args, '--events'], { cwd: opts.cwd, env: { ...process.env, CCMOVE_PASSPHRASE: PASS } });
 }
 
 // The first event of type t from a running child.
@@ -117,4 +121,4 @@ function hashTree(dir, skip = () => false) {
   return out;
 }
 
-module.exports = { CLI, PASS, tempDir, run, runAsync, nextEvent, write, makeSource, hashTree, encodeProject };
+module.exports = { CLI, BIN, SELF, PASS, tempDir, run, runAsync, nextEvent, write, makeSource, hashTree, encodeProject };
